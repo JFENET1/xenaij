@@ -318,6 +318,10 @@ class Brain:
 
 
 brain = Brain(MODEL_PATH, GGUF_PATH)
+_pool_visao = ThreadPoolExecutor(2)
+# deixa o modelo de visão já carregado: a 1ª vez que a pessoa liga a câmera não fica esperando
+if visao.disponivel():
+    _pool_visao.submit(visao._carregar)
 trabalhador = memoria.Trabalhador(lambda: db(), brain)
 
 # ---------- descrições para o gerador de imagens (ele só entende inglês)
@@ -1577,8 +1581,30 @@ SYSTEM_VOZ = ("\n\nVocê está numa CHAMADA DE VOZ (modo CallHere): sua resposta
               "quando forem curtos.")
 
 
+def ver_imagem(dados: bytes, fonte: str) -> str:
+    """O que a Xenai está vendo na chamada (câmera ou tela). A imagem não é guardada em lugar nenhum."""
+    import io
+
+    from PIL import Image
+    img = Image.open(io.BytesIO(dados)).convert("RGB")
+    img.thumbnail((768, 768))
+    partes = []
+    leg = visao.descrever(img)
+    if leg:
+        partes.append(f"Descrição automática (em inglês): {leg}.")
+    if fonte == "tela":
+        buf = io.BytesIO(); img.save(buf, "PNG")
+        txt = arquivos._ocr(buf.getvalue())
+        txt = re.sub(r"[ \t]+", " ", re.sub(r"\n{2,}", "\n", txt)).strip()
+        if txt:
+            # nunca passa telefone, IP, e-mail etc. que estejam na tela
+            partes.insert(0, "Texto que aparece na tela:\n" + remover_dados_pessoais(txt)[:1500])
+    return "\n".join(partes)
+
+
 @app.post("/api/call")
 async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
+               imagem: UploadFile | None = File(None), fonte: str = Form(""),
                xenai_session: str | None = Cookie(None)):
     u = require_user(xenai_session)
     if u["msgs_used"] >= LIMITE_MENSAGENS:
@@ -1586,6 +1612,12 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
     dados = await audio.read()
     if len(dados) > 10 * 1024 * 1024:
         raise HTTPException(413, "Áudio muito longo.")
+    foto = await imagem.read() if imagem is not None else b""
+    if len(foto) > 4 * 1024 * 1024:
+        foto = b""
+    fonte = fonte if fonte in ("camera", "tela") else ""
+    # enquanto ouve o áudio, já vai olhando a imagem (ao mesmo tempo)
+    visto = _pool_visao.submit(ver_imagem, foto, fonte) if foto and fonte else None
 
     def gen():
         ev = lambda **k: json.dumps(k, ensure_ascii=False) + "\n"  # noqa: E731
@@ -1622,7 +1654,7 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
             aprender(texto)
 
         system = SYSTEM_CHAT
-        if pesquisa.precisa_pesquisar(texto):
+        if not visto and pesquisa.precisa_pesquisar(texto):
             yield ev(type="estado", estado="pesquisando")
             try:
                 ctx, _ = pesquisa.pesquisar(texto[:200])
@@ -1635,6 +1667,20 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
             system += ("\n\nInformações aprendidas com usuários (anônimas; use só se úteis):\n- "
                        + "\n- ".join(lembrancas))
         system += ctx_mem + SYSTEM_VOZ
+        if visto:
+            yield ev(type="estado", estado="olhando")
+            try:
+                oque = visto.result(timeout=25)
+            except Exception:  # noqa: BLE001
+                oque = ""
+            onde = "pela câmera do celular da pessoa" if fonte == "camera" else "na tela que a pessoa está compartilhando com você"
+            system += ("\n\nNesta chamada você ENXERGA: a pessoa liga a câmera ou compartilha a tela, e você recebe o que aparece. "
+                       "Responda direto para a pessoa, em primeira pessoa ('estou vendo...', 'aí na sua tela tem...'), "
+                       "em português (traduza a descrição, que vem em inglês); se for a tela, diga o que está escrito nela, "
+                       "sem inventar o que não foi descrito. Nunca diga telefones, documentos, IPs ou e-mails que apareçam.")
+            visao_txt = (f"[O que você está vendo agora {onde}:\n{oque}]\n" if oque
+                         else f"[A imagem {onde} não chegou nítida agora.]\n")
+            historico = historico[:-1] + [{"role": "user", "content": visao_txt + historico[-1]["content"]}]
         yield ev(type="estado", estado="pensando")
 
         filtro = FiltroStream()

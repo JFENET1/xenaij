@@ -775,3 +775,81 @@ details.pensar.ativo summary svg:first-child { animation: girarEstrela 1.6s ease
 .vel-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px;
   font-size: 14px; color: var(--muted); }
 .vel-seg button { padding: 0 12px; font-size: 13px; white-space: nowrap; }
+
+/* =====================================================================
+   CallHere · rosto em holograma, câmera e tela
+   ===================================================================== */
+.holo { display: none; position: relative; width: min(62vw, 270px); aspect-ratio: 200 / 270; --fala: 0; --c: #67e8f9; }
+.call.com-rosto .orb { display: none; }
+.call.com-rosto .holo { display: block; }
+.holo .rosto { display: none; position: absolute; inset: 0 0 auto 0; width: 100%; height: auto; overflow: visible;
+  filter: drop-shadow(0 0 6px rgba(103,232,249,.85)) drop-shadow(0 0 18px rgba(34,211,238,.45));
+  animation: holoFlutua 5s ease-in-out infinite, holoTremula 7s steps(1) infinite; }
+.holo[data-rosto="mulher"] .mulher, .holo[data-rosto="homem"] .homem { display: block; }
+.holo .rosto * { vector-effect: non-scaling-stroke; }
+.holo .pele, .holo .corpo { fill: rgba(103,232,249,.10); stroke: var(--c); stroke-width: 1.6; }
+.holo .cabelo, .holo .franja { fill: rgba(103,232,249,.22); stroke: var(--c); stroke-width: 1.4; }
+.holo .barba { fill: rgba(103,232,249,.16); stroke: rgba(103,232,249,.7); stroke-width: 1; stroke-dasharray: 2 3; }
+.holo .malha path { fill: none; stroke: rgba(103,232,249,.22); stroke-width: .8; }
+.holo .linha, .holo .cilio, .holo .sobrancelha { fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linecap: round; }
+.holo .sobrancelha { stroke-width: 2.6; }
+.holo .olho { fill: rgba(3,20,30,.55); stroke: var(--c); stroke-width: 1.4; }
+.holo .iris { fill: #cffafe; }
+.holo .labio { fill: rgba(103,232,249,.35); stroke: var(--c); stroke-width: 1.2; }
+.holo .abre { fill: rgba(3,20,30,.8); stroke: var(--c); stroke-width: 1; transform-box: fill-box; transform-origin: center;
+  transform: scaleY(calc(.08 + var(--fala) * 1.5)) scaleX(calc(.85 + var(--fala) * .25)); transition: transform .06s linear; }
+.holo .brinco { fill: #cffafe; }
+/* piscar */
+.holo .olhos { transform-box: fill-box; transform-origin: center; animation: holoPisca 4.6s infinite; }
+@keyframes holoPisca { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+@keyframes holoFlutua { 50% { transform: translateY(-6px); } }
+@keyframes holoTremula { 0%, 100% { opacity: .95; } 31% { opacity: .7; } 32% { opacity: .95; } 77% { opacity: .82; } 78% { opacity: .95; } }
+/* linhas de varredura do holograma */
+.holo-scan { position: absolute; inset: 0 0 18% 0; pointer-events: none; mix-blend-mode: screen;
+  background: repeating-linear-gradient(0deg, rgba(103,232,249,.10) 0 1px, transparent 1px 4px);
+  -webkit-mask: radial-gradient(60% 55% at 50% 45%, #000 60%, transparent 100%); mask: radial-gradient(60% 55% at 50% 45%, #000 60%, transparent 100%); }
+.holo-scan::after { content: ""; position: absolute; left: 0; right: 0; height: 18%; top: 0;
+  background: linear-gradient(transparent, rgba(165,243,252,.28), transparent); animation: holoVarre 3.2s linear infinite; }
+@keyframes holoVarre { from { transform: translateY(-20%); } to { transform: translateY(520%); } }
+/* luz do projetor e base */
+.holo-luz { position: absolute; left: 8%; right: 8%; bottom: 4%; top: 10%;
+  background: linear-gradient(0deg, rgba(103,232,249,.28), rgba(103,232,249,0) 85%);
+  clip-path: polygon(38% 100%, 62% 100%, 100% 0, 0 0); filter: blur(6px); opacity: .55; }
+.holo-base { position: absolute; left: 50%; bottom: 0; width: 64%; transform: translateX(-50%); aspect-ratio: 5 / 1; }
+.holo-base i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(103,232,249,.75);
+  box-shadow: 0 0 14px rgba(103,232,249,.8), inset 0 0 14px rgba(103,232,249,.5); }
+.holo-base i:nth-child(2) { inset: 22% 18%; border-style: dashed; animation: holoPulsa 2.4s ease-in-out infinite; }
+@keyframes holoPulsa { 50% { opacity: .35; transform: scale(1.08); } }
+/* reage à fase da chamada */
+.call[data-fase="pensando"] .holo .rosto, .call[data-fase="enviando"] .holo .rosto { --c: #a5f3fc; filter: drop-shadow(0 0 10px rgba(165,243,252,1)) drop-shadow(0 0 26px rgba(34,211,238,.6)); }
+.call[data-fase="ouvindo"] .holo .iris { fill: #fff; }
+.call[data-fase="mudo"] .holo { filter: grayscale(1) brightness(.6); }
+html.lite .holo .rosto { animation: holoFlutua 5s ease-in-out infinite; filter: drop-shadow(0 0 5px rgba(103,232,249,.8)); }
+html.lite .holo-scan::after { animation-duration: 5s; }
+
+/* escolha do rosto */
+.call-rosto { display: flex; gap: 4px; padding: 4px; border-radius: 999px; margin: 6px 0 10px;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); }
+.call-rosto button { border: 0; background: transparent; color: var(--muted); padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; }
+.call-rosto button.on { background: rgba(103,232,249,.18); color: #cffafe; box-shadow: inset 0 0 0 1px rgba(103,232,249,.45); }
+
+/* o que a Xenai está vendo (câmera ou tela) */
+.call-video { position: absolute; top: 64px; right: 16px; width: min(34vw, 220px); border-radius: 16px; overflow: hidden;
+  border: 1px solid rgba(103,232,249,.45); box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 20px rgba(103,232,249,.25); background: #000; z-index: 2; }
+.call-video video { display: block; width: 100%; height: auto; max-height: 34vh; object-fit: cover; }
+.call-video.espelho video { transform: scaleX(-1); }
+.call-video span { position: absolute; left: 8px; top: 8px; font-size: 11.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+  background: rgba(0,0,0,.6); color: #cffafe; display: flex; align-items: center; gap: 5px; }
+.call-video span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+.call-video button { position: absolute; right: 6px; bottom: 6px; width: 32px; height: 32px; border-radius: 50%; border: 0;
+  background: rgba(0,0,0,.55); color: #fff; display: grid; place-items: center; }
+.call-video.tela button { display: none; }
+.call-video.olhando { animation: olhar 1s ease-in-out infinite; }
+@keyframes olhar { 50% { box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 34px rgba(103,232,249,.75); } }
+.call-ctl.ver-on { background: rgba(103,232,249,.22); border-color: rgba(103,232,249,.7); color: #cffafe; box-shadow: 0 0 20px rgba(103,232,249,.35); }
+@media (max-width: 520px) {
+  .call-actions { gap: 14px; }
+  .call-ctl { width: 56px; height: 56px; }
+  .call-video { top: 58px; right: 10px; width: 30vw; }
+}
+.call-lines p.info { align-self: center; font-size: 12.5px; color: #a5f3fc; background: rgba(103,232,249,.08); border-color: rgba(103,232,249,.25); }

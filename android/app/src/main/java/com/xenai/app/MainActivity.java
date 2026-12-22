@@ -133,23 +133,22 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
-            // CallHere: o site pede o microfone -> pedimos a permissão do Android e liberamos
+            // CallHere: o site pede microfone e/ou câmera -> pedimos a permissão do Android e liberamos
             @Override
             public void onPermissionRequest(final PermissionRequest req) {
-                boolean querMic = false;
+                if (req.getOrigin() == null || !host.equals(req.getOrigin().getHost())) { req.deny(); return; }
+                java.util.ArrayList<String> faltam = new java.util.ArrayList<>();
                 for (String r : req.getResources()) {
-                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) querMic = true;
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
+                            && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                        faltam.add(Manifest.permission.RECORD_AUDIO);
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)
+                            && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+                        faltam.add(Manifest.permission.CAMERA);
                 }
-                if (!querMic || req.getOrigin() == null || !host.equals(req.getOrigin().getHost())) {
-                    req.deny();
-                    return;
-                }
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-                } else {
-                    pedidoMicrofone = req;
-                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PEDIDO_MICROFONE);
-                }
+                if (faltam.isEmpty()) { liberar(req); return; }
+                pedidoMicrofone = req;
+                requestPermissions(faltam.toArray(new String[0]), PEDIDO_MICROFONE);
             }
 
             @Override
@@ -302,12 +301,20 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
         if (code != PEDIDO_MICROFONE || pedidoMicrofone == null) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            pedidoMicrofone.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-        } else {
-            pedidoMicrofone.deny();
-        }
+        liberar(pedidoMicrofone);
         pedidoMicrofone = null;
+    }
+
+    /** Libera para o site só o que o Android permitiu (microfone, câmera). */
+    private void liberar(PermissionRequest req) {
+        java.util.ArrayList<String> ok = new java.util.ArrayList<>();
+        for (String r : req.getResources()) {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
+                    && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) ok.add(r);
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)
+                    && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) ok.add(r);
+        }
+        if (ok.isEmpty()) req.deny(); else req.grant(ok.toArray(new String[0]));
     }
 
     private void mostrarErro() {
