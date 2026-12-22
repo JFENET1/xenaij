@@ -16,7 +16,7 @@
   if (pref === "leve" || (pref !== "completo" && fraco)) document.documentElement.classList.add("lite");
 })();
 </script>
-<link rel="stylesheet" href="/static/style.css?v=1222i">
+<link rel="stylesheet" href="/static/style.css?v=1222j">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -205,6 +205,10 @@
       <div class="card">
         <div class="row-head"><svg class="i" style="color:var(--accent)"><use href="#i-phone"/></svg><b>Voz da Xenai no CallHere</b></div>
         <small class="muted-note">Toque em ouvir para escutar cada voz antes de escolher.</small>
+        <div class="vel-row"><span>Velocidade da fala</span>
+          <div class="vo-seg vel-seg" id="voz-vel">
+            <button type="button" data-vel="normal">Normal</button><button type="button" data-vel="rapida">Rápida</button><button type="button" data-vel="muito">Muito rápida</button>
+          </div></div>
         <div class="voice-list" id="voice-list"></div>
       </div>
 
@@ -266,7 +270,7 @@
     <button class="call-ctl end" id="call-end" title="Encerrar chamada"><svg class="i"><use href="#i-hangup"/></svg></button>
   </div>
 </div>
-<script src="/static/chat.js?v=1222i"></script>
-<script src="/static/call.js?v=1222i"></script>
+<script src="/static/chat.js?v=1222j"></script>
+<script src="/static/call.js?v=1222j"></script>
 </body>
 </html>

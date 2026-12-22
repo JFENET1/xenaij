@@ -83,12 +83,16 @@ VOZ_PADRAO = "ava"
 AMOSTRA = "Oi! Eu sou a Xenai. Olha, que bom falar com você. É assim que eu vou conversar com você nas chamadas, tá bom?"
 
 
-def _falar_neural(texto: str, destino: Path, voz_id: str = VOZ_PADRAO) -> bool:
+# velocidade da fala (escolhida nas Configurações): quanto a voz acelera, em %
+VELOCIDADES = {"normal": 4, "rapida": 20, "muito": 38}
+
+
+def _falar_neural(texto: str, destino: Path, voz_id: str = VOZ_PADRAO, vel: str = "rapida", limite: float = 7.0) -> bool:
     """Voz neural feminina (Francisca). Precisa de internet; se falhar, usamos o Piper."""
     if VOZ_NEURAL.lower() == "off":
         return False
     edge = VOZES.get(voz_id, VOZES[VOZ_PADRAO])["edge"]
-    taxa = "+4%" if "Multilingual" in edge else "+6%"
+    taxa = f"+{VELOCIDADES.get(vel, 20) + (0 if 'Multilingual' in edge else 2)}%"
     try:
         import asyncio
         import ssl
@@ -96,7 +100,7 @@ def _falar_neural(texto: str, destino: Path, voz_id: str = VOZ_PADRAO) -> bool:
         ca = os.environ.get("SSL_CERT_FILE")
         if ca:
             ec.SSL_CTX = ssl.create_default_context(cafile=ca)
-        asyncio.run(asyncio.wait_for(ec.Communicate(texto, edge, rate=taxa).save(str(destino)), 20))
+        asyncio.run_coroutine_threadsafe(_corrida(ec, texto, edge, taxa, destino, limite=limite), _laco()).result(timeout=limite + 5)
         return destino.exists() and destino.stat().st_size > 500
     except Exception as e:  # noqa: BLE001
         print("voz neural falhou, usando Piper:", e)
@@ -104,13 +108,73 @@ def _falar_neural(texto: str, destino: Path, voz_id: str = VOZ_PADRAO) -> bool:
         return False
 
 
-def amostra(voz_id: str):
+_LACO = None
+_LACO_LOCK = threading.Lock()
+
+
+def _laco():
+    """Um único laço assíncrono sempre ligado para o serviço de voz: abrir um novo a cada frase custava
+    de 3 a 8 s (montar a conexão); reaproveitando, cada frase sai em ~0,5 s."""
+    global _LACO
+    with _LACO_LOCK:
+        if _LACO is None:
+            import asyncio
+            _LACO = asyncio.new_event_loop()
+            threading.Thread(target=_LACO.run_forever, daemon=True, name="voz-laco").start()
+    return _LACO
+
+
+async def _corrida(ec, texto, edge, taxa, destino, esperas=(1.1, 1.4), limite=7.0):
+    """O serviço de voz às vezes trava por vários segundos. Se a voz não chegar logo, manda um 2º (e 3º)
+    pedido igual em paralelo e fica com o primeiro que terminar: a fala sai quase sempre em < 1,5 s."""
+    import asyncio
+
+    async def um(i):
+        tmp = destino.with_name(f"{destino.stem}.{i}{destino.suffix}")
+        await ec.Communicate(texto, edge, rate=taxa).save(str(tmp))
+        if not tmp.exists() or tmp.stat().st_size <= 500:
+            raise RuntimeError("áudio vazio")
+        return tmp
+
+    tarefas, inicio = [asyncio.ensure_future(um(0))], asyncio.get_event_loop().time()
+    vencedor = None
+    try:
+        for k in range(len(esperas) + 1):
+            resta = limite - (asyncio.get_event_loop().time() - inicio)
+            if resta <= 0:
+                break
+            espera = min(esperas[k], resta) if k < len(esperas) else resta
+            feitas, _ = await asyncio.wait(tarefas, timeout=espera, return_when=asyncio.FIRST_COMPLETED)
+            for f in feitas:
+                if not f.exception():
+                    vencedor = f.result()
+                    break
+                tarefas.remove(f)
+            if vencedor:
+                break
+            if k < len(esperas):
+                tarefas.append(asyncio.ensure_future(um(k + 1)))
+            elif not tarefas:
+                break
+    finally:
+        for t in tarefas:
+            t.cancel()
+    for i in range(len(esperas) + 1):            # apaga os pedidos que perderam a corrida
+        tmp = destino.with_name(f"{destino.stem}.{i}{destino.suffix}")
+        if tmp != vencedor:
+            tmp.unlink(missing_ok=True)
+    if not vencedor:
+        raise TimeoutError("serviço de voz não respondeu")
+    vencedor.replace(destino)
+
+
+def amostra(voz_id: str, vel: str = "rapida"):
     """Amostra da voz para as Configurações (gerada uma vez e guardada)."""
-    destino = PASTA.parent / "amostras" / f"{voz_id}.mp3"
+    destino = PASTA.parent / "amostras" / f"{voz_id}-{vel}.mp3"
     destino.parent.mkdir(parents=True, exist_ok=True)
     if destino.exists() and destino.stat().st_size > 500:
         return destino
-    return destino if _falar_neural(AMOSTRA, destino, voz_id) else None
+    return destino if _falar_neural(AMOSTRA, destino, voz_id, vel) else None
 
 
 def limpar_antigos(horas=2):
@@ -121,13 +185,14 @@ def limpar_antigos(horas=2):
             f.unlink(missing_ok=True)
 
 
-def falar(texto: str, voz_id: str = VOZ_PADRAO) -> str | None:
+def falar(texto: str, voz_id: str = VOZ_PADRAO, vel: str = "rapida", limite: float = 7.0) -> str | None:
+    """limite: quantos segundos esperar a voz realista antes de usar a voz local (a 1ª frase da chamada usa pouco)."""
     """Texto -> arquivo de áudio (nome dentro de media/voz). Retorna None se não houver o que falar."""
     texto = _limpar_para_fala(texto)
     if not re.search(r"\w", texto):
         return None
     base = uuid.uuid4().hex
-    if _falar_neural(texto, PASTA / f"{base}.mp3", voz_id):
+    if _falar_neural(texto, PASTA / f"{base}.mp3", voz_id, vel, limite):
         return f"{base}.mp3"
     nome = f"{base}.wav"
     with _lock_tts, wave.open(str(PASTA / nome), "wb") as wf:
@@ -139,6 +204,7 @@ FIM_FRASE = re.compile(r"(.+?[.!?…:;])(\s+|$)", re.S)
 
 
 FIM = re.compile(r"[.!?…:;](?=\s)")
+FIM_PRIMEIRA = re.compile(r"[.!?…:;,](?=\s)")    # a 1ª fala pode sair já na primeira vírgula
 
 
 def frases(stream):
@@ -149,7 +215,7 @@ def frases(stream):
         buf += pedaco
         minimo = 20 if primeira else 140
         corte = None
-        for m in FIM.finditer(buf):
+        for m in (FIM_PRIMEIRA if primeira else FIM).finditer(buf):
             if m.end() >= minimo:
                 corte = m.end()
                 if primeira:

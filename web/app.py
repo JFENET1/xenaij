@@ -20,6 +20,7 @@ import hmac
 import json
 import os
 import queue
+from concurrent.futures import ThreadPoolExecutor
 import random
 import re
 import secrets
@@ -51,7 +52,10 @@ from privacidade import FiltroStream, remover_dados_pessoais
 BASE = Path(__file__).parent
 DB_PATH = os.environ.get("XENAI_DB", str(BASE / "xenai.db"))
 MODEL_PATH = os.environ.get("XENAI_MODEL", str(BASE.parent / "qwen" / "xenai-chat"))
-GGUF_PATH = os.environ.get("XENAI_GGUF", str(BASE.parent / "qwen" / "gguf" / "xenai-q8_0.gguf"))
+# modelo em 4 bits (Q4_K_M): ~2,7x mais rápido na CPU que o de 8 bits, com qualidade quase igual
+_GGUF_DIR = BASE.parent / "qwen" / "gguf"
+GGUF_PATH = os.environ.get("XENAI_GGUF") or str(next((p for p in (_GGUF_DIR / "xenai-q4_k_m.gguf", _GGUF_DIR / "xenai-q8_0.gguf")
+                                                     if p.exists()), _GGUF_DIR / "xenai-q8_0.gguf"))
 MEDIA = imagens.PASTA
 UPLOADS = MEDIA / "uploads"
 UPLOADS.mkdir(parents=True, exist_ok=True)
@@ -171,6 +175,7 @@ def init_db():
         _coluna(con, "users", "msgs_used", "INTEGER NOT NULL DEFAULT 0")
         _coluna(con, "users", "imgs_used", "INTEGER NOT NULL DEFAULT 0")
         _coluna(con, "users", "voice", "TEXT NOT NULL DEFAULT 'ava'")
+        _coluna(con, "users", "voz_vel", "TEXT NOT NULL DEFAULT 'rapida'")
         _coluna(con, "messages", "extra", "TEXT")
         _coluna(con, "conversations", "mode", "TEXT NOT NULL DEFAULT 'chat'")
         _coluna(con, "conversations", "site_slug", "TEXT")
@@ -212,6 +217,8 @@ class Brain:
         self.gguf = gguf
         self.model = self.tok = self.llm = None
         self.lock = threading.Lock()
+        self._cont = threading.Lock()
+        self.esperando = 0          # quantas pessoas estão esperando a vez (têm prioridade sobre a memória)
         self.load_lock = threading.Lock()
         self.n_ctx = 8192
 
@@ -225,7 +232,7 @@ class Brain:
                 return
             if self.gguf and Path(self.gguf).exists() and os.environ.get("XENAI_TORCH") != "1":
                 from llama_cpp import Llama
-                self.llm = Llama(self.gguf, n_ctx=self.n_ctx, n_threads=os.cpu_count() or 4, n_batch=512,
+                self.llm = Llama(self.gguf, n_ctx=self.n_ctx, n_threads=os.cpu_count() or 4, n_batch=512, flash_attn=True,
                                  verbose=False)
                 print(f"Xenai carregada (llama.cpp) de {self.gguf}")
                 return
@@ -257,17 +264,39 @@ class Brain:
             orcamento -= t
         return [system] + escolhidas[::-1]
 
-    def stream(self, msgs, max_new_tokens=512, temperature=0.7):
+    def stream(self, msgs, max_new_tokens=512, temperature=0.7, fundo=False):
+        """fundo=True: trabalho de segundo plano (memória). Ele cede a vez: espera ninguém estar na fila e
+        é interrompido (memoria.Interrompido) assim que alguém manda mensagem."""
         self.load()
         if self.llm is not None:
-            with self.lock:
+            if fundo:
+                while True:
+                    while self.esperando:
+                        time.sleep(0.3)
+                    self.lock.acquire()
+                    if not self.esperando:
+                        break
+                    self.lock.release()
+            else:
+                with self._cont:
+                    self.esperando += 1
+                try:
+                    self.lock.acquire()
+                finally:
+                    with self._cont:
+                        self.esperando -= 1
+            try:
                 msgs = self._cortar(msgs, max_new_tokens)
                 for ch in self.llm.create_chat_completion(msgs, max_tokens=max_new_tokens, stream=True,
                                                           temperature=temperature, top_p=0.9,
                                                           repeat_penalty=1.1):
+                    if fundo and self.esperando:
+                        raise memoria.Interrompido()
                     piece = ch["choices"][0]["delta"].get("content")
                     if piece:
                         yield piece
+            finally:
+                self.lock.release()
             return
         from transformers import TextIteratorStreamer
         inputs = self.tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt",
@@ -284,8 +313,8 @@ class Brain:
                 yield piece
             t.join()
 
-    def complete(self, msgs, max_new_tokens=60, temperature=0.3):
-        return "".join(self.stream(msgs, max_new_tokens=max_new_tokens, temperature=temperature)).strip()
+    def complete(self, msgs, max_new_tokens=60, temperature=0.3, fundo=False):
+        return "".join(self.stream(msgs, max_new_tokens=max_new_tokens, temperature=temperature, fundo=fundo)).strip()
 
 
 brain = Brain(MODEL_PATH, GGUF_PATH)
@@ -365,7 +394,7 @@ def current_user(token):
         return None
     with db() as con:
         row = con.execute(
-            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.voice, u.memory FROM sessions s "
+            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.voice, u.voz_vel, u.memory FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
             (token, time.time())).fetchone()
     return dict(row) if row else None
@@ -384,6 +413,7 @@ def public_user(u):
         "memory": bool(u["memory"]),
         "voice": u["voice"] if u["voice"] in voz.VOZES else voz.VOZ_PADRAO,
         "voices": [{"id": k, "nome": v["nome"], "desc": v["desc"]} for k, v in voz.VOZES.items()],
+        "voz_vel": u["voz_vel"] if u["voz_vel"] in voz.VELOCIDADES else "rapida",
         "credits": {
             "msgs_left": max(0, LIMITE_MENSAGENS - u["msgs_used"]), "msgs_limit": LIMITE_MENSAGENS,
             "imgs_left": max(0, LIMITE_IMAGENS - u["imgs_used"]), "imgs_limit": LIMITE_IMAGENS,
@@ -435,6 +465,7 @@ class SettingsIn(BaseModel):
     name: str | None = None
     learn: bool | None = None
     voice: str | None = None
+    voz_vel: str | None = None
     memory: bool | None = None
 
 
@@ -530,6 +561,10 @@ def update_me(data: SettingsIn, xenai_session: str | None = Cookie(None)):
             if data.voice not in voz.VOZES:
                 raise HTTPException(400, "Voz inválida.")
             con.execute("UPDATE users SET voice = ? WHERE id = ?", (data.voice, u["id"]))
+        if data.voz_vel is not None:
+            if data.voz_vel not in voz.VELOCIDADES:
+                raise HTTPException(400, "Velocidade inválida.")
+            con.execute("UPDATE users SET voz_vel = ? WHERE id = ?", (data.voz_vel, u["id"]))
     return public_user(require_user(xenai_session))
 
 
@@ -1608,10 +1643,29 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
                 yield fim
 
         try:
-            for frase in voz.frases(pedacos()):
-                nome = voz.falar(frase, u["voice"])
+            # a IA continua escrevendo enquanto as frases anteriores viram áudio (ao mesmo tempo, em ordem)
+            vel = u["voz_vel"] if u["voz_vel"] in voz.VELOCIDADES else "rapida"
+            fila_fala: queue.Queue = queue.Queue()
+            falas = ThreadPoolExecutor(3)
+
+            def produzir():
+                try:
+                    for i, frase in enumerate(voz.frases(pedacos())):
+                        # a 1ª frase não pode demorar; as outras ficam prontas enquanto ela ainda está falando
+                        fila_fala.put((frase, falas.submit(voz.falar, frase, u["voice"], vel, 1.5 if i == 0 else 8.0)))
+                except Exception as e:  # noqa: BLE001
+                    fila_fala.put(("__erro__", e))
+                fila_fala.put(None)
+
+            threading.Thread(target=produzir, daemon=True).start()
+            while (item := fila_fala.get()) is not None:
+                frase, fut = item
+                if frase == "__erro__":
+                    raise fut
+                nome = fut.result(timeout=60)
                 if nome:
                     yield ev(type="fala", texto=frase, audio=f"/media/voz/{nome}")
+            falas.shutdown(wait=False)
         except Exception as e:  # noqa: BLE001
             yield ev(type="erro", erro=f"Erro ao responder: {e}")
         resposta = filtro.texto.strip() or "(sem resposta)"
@@ -1631,11 +1685,11 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
 
 
 @app.get("/api/voz/amostra/{vid}")
-def amostra_voz(vid: str, xenai_session: str | None = Cookie(None)):
+def amostra_voz(vid: str, vel: str = "rapida", xenai_session: str | None = Cookie(None)):
     require_user(xenai_session)
     if vid not in voz.VOZES:
         raise HTTPException(404)
-    arq = voz.amostra(vid)
+    arq = voz.amostra(vid, vel if vel in voz.VELOCIDADES else "rapida")
     if not arq:
         raise HTTPException(503, "Não consegui gerar a amostra agora.")
     return FileResponse(arq, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})

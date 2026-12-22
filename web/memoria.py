@@ -152,6 +152,10 @@ def _fundamentado(fato, texto):
     return all(c.lower() in original for c in chaves)
 
 
+class Interrompido(Exception):
+    """Alguém mandou mensagem: o trabalho de memória para na hora e é refeito depois."""
+
+
 class Trabalhador:
     """Fila de tarefas de memória (extrair fatos, resumir conversas) que roda depois das respostas."""
 
@@ -174,12 +178,16 @@ class Trabalhador:
                 if texto and PESSOAL_RE.search(texto) and not pedido_lembrar(texto) and not _pergunta(texto):
                     self._fatos(uid, texto)
                 self._resumo(uid, cid)
+            except Interrompido:
+                self.fila.put((uid, cid, texto))       # refaz quando a pessoa terminar de conversar
+                time.sleep(3)
             except Exception as e:  # noqa: BLE001
                 print("[memoria]", e)
 
     def _fatos(self, uid, texto):
         out = self.brain.complete([{"role": "system", "content": TRIGGER_FATOS},
-                                   {"role": "user", "content": texto[:1500]}], max_new_tokens=90, temperature=0.2)
+                                   {"role": "user", "content": texto[:1500]}], max_new_tokens=90, temperature=0.2,
+                                  fundo=True)
         if not out or "NENHUM" in out.upper()[:12]:
             return
         with self.db() as con:
@@ -202,7 +210,8 @@ class Trabalhador:
                                (cid,)).fetchall()[::-1]
         texto = "\n".join(("Usuário: " if r[0] == "user" else "Xenai: ") + r[1][:500] for r in rows)
         out = self.brain.complete([{"role": "system", "content": TRIGGER_RESUMO},
-                                   {"role": "user", "content": texto[-5000:]}], max_new_tokens=80, temperature=0.2)
+                                   {"role": "user", "content": texto[-5000:]}], max_new_tokens=80, temperature=0.2,
+                                  fundo=True)
         out = _limpo(out, 400)
         if out:
             with self.db() as con:

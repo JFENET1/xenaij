@@ -492,6 +492,7 @@ let amostraAudio = null;
 function renderVozes() {
   const box = $("voice-list");
   if (!box || !me || !me.voices) return;
+  document.querySelectorAll("#voz-vel button").forEach((b) => b.classList.toggle("on", b.dataset.vel === (me.voz_vel || "rapida")));
   box.innerHTML = me.voices.map((v) => `
     <div class="voice ${v.id === me.voice ? "sel" : ""}" data-v="${v.id}">
       <button class="voice-play" data-play="${v.id}" title="Ouvir ${esc(v.nome)}">${icon("play")}</button>
@@ -499,6 +500,12 @@ function renderVozes() {
       <span class="voice-check"></span>
     </div>`).join("");
 }
+$("voz-vel").onclick = async (e) => {
+  const b = e.target.closest("[data-vel]");
+  if (!b || b.dataset.vel === me.voz_vel) return;
+  applyUser(await (await api("/api/me", { method: "PATCH", body: JSON.stringify({ voz_vel: b.dataset.vel }) })).json());
+  renderVozes();
+};
 $("voice-list").onclick = async (e) => {
   const play = e.target.closest("[data-play]");
   if (play) {
@@ -508,7 +515,7 @@ $("voice-list").onclick = async (e) => {
     document.querySelectorAll(".voice-play").forEach((b) => (b.innerHTML = icon("play")));
     if (tocandoEsta) return;
     play.innerHTML = '<div class="spinner"></div>';
-    amostraAudio = new Audio(`/api/voz/amostra/${id}`);
+    amostraAudio = new Audio(`/api/voz/amostra/${id}?vel=${me.voz_vel || "rapida"}`);
     amostraAudio._id = id;
     amostraAudio.onplaying = () => (play.innerHTML = icon("stop"));
     amostraAudio.onended = amostraAudio.onerror = () => (play.innerHTML = icon("play"));

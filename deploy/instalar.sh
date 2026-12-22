@@ -47,6 +47,17 @@ if [ ! -f qwen/gguf/xenai-q8_0.gguf ]; then
   python /tmp/llamacpp-src/convert_hf_to_gguf.py qwen/xenai-chat --outtype q8_0 --outfile qwen/gguf/xenai-q8_0.gguf
 fi
 
+echo "==> Versão em 4 bits (Q4_K_M): a Xenai escreve ~2,7x mais rápido"
+if [ ! -f qwen/gguf/xenai-q4_k_m.gguf ]; then
+  python - <<'PY'
+import llama_cpp
+p = llama_cpp.llama_model_quantize_default_params()
+p.ftype = llama_cpp.LLAMA_FTYPE_MOSTLY_Q4_K_M
+p.allow_requantize = True
+llama_cpp.llama_model_quantize(b"qwen/gguf/xenai-q8_0.gguf", b"qwen/gguf/xenai-q4_k_m.gguf", p)
+PY
+fi
+
 echo "==> Baixando o modelo de visão (fotos e vídeos encaminhados, ~1 GB)"
 HF_HUB_DISABLE_XET=1 python - <<'PY'
 import os
@@ -90,7 +101,7 @@ Environment=XENAI_MODEL=$DIR/qwen/xenai-chat
 Environment=XENAI_DB=$DIR/web/xenai.db
 Environment=XENAI_IMG_MODEL=$DIR/imagem/sd-turbo
 Environment=ONEDNN_MAX_CPU_ISA=AVX512_CORE_BF16
-Environment=XENAI_GGUF=$DIR/qwen/gguf/xenai-q8_0.gguf
+Environment=XENAI_GGUF=$DIR/qwen/gguf/xenai-q4_k_m.gguf
 Environment=XENAI_VISAO=$DIR/visao/blip-base
 ExecStart=$DIR/venv/bin/uvicorn app:app --host 127.0.0.1 --port $PORT
 Restart=always
