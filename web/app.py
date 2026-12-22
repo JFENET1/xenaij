@@ -38,9 +38,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import arquivos
+import calculadora
 import imagens
 import memoria
 import pesquisa
+import tarefas
 import video
 import visao
 import voz
@@ -56,6 +58,23 @@ UPLOADS.mkdir(parents=True, exist_ok=True)
 
 SESSION_DAYS = 30
 LIMITE_MENSAGENS = 401
+MAX_TAREFAS = 30
+PENSAR = ("\n\nMODO PENSAR: ainda NÃO responda ao usuário. Pense com calma, em português, seguindo SEMPRE estes passos:\n"
+          "1. O que pede: (diga com suas palavras o que o usuário quer)\n"
+          "2. Dados: (liste as informações e fatos importantes, sem pular nenhum)\n"
+          "3. Passo a passo: (resolva devagar; se tiver conta, escreva cada conta; desconfie da resposta que parece óbvia)\n"
+          "4. Conferindo: (teste o resultado voltando nos dados; se não bater, refaça o passo 3)\n"
+          "Conclusão: (a resposta certa em uma frase)")
+PENSAR_EXEMPLO = [
+    {"role": "user", "content": "Uma caneta e um caderno custam R$ 12 juntos. O caderno custa R$ 10 a mais que a caneta. "
+                                "Quanto custa a caneta?"},
+    {"role": "assistant", "content": "1. O que pede: o preço da caneta.\n"
+                                     "2. Dados: caneta + caderno = 12; caderno = caneta + 10.\n"
+                                     "3. Passo a passo: a resposta óbvia seria R$ 2, mas vou conferir. Se a caneta custa x, o "
+                                     "caderno custa x + 10. Então x + (x + 10) = 12, logo 2x = 2 e x = 1.\n"
+                                     "4. Conferindo: caneta 1 + caderno 11 = 12, e 11 é 10 a mais que 1. Bate.\n"
+                                     "Conclusão: a caneta custa R$ 1 (e o caderno R$ 11)."},
+]
 LIMITE_IMAGENS = 230
 VIDEO_DURACOES = (15, 30, 60, 120, 180, 300)   # segundos que o usuário pode escolher
 VIDEO_FORMATOS = ("horizontal", "vertical", "quadrado")
@@ -160,6 +179,7 @@ def init_db():
         _coluna(con, "users", "memory", "INTEGER NOT NULL DEFAULT 1")
         _coluna(con, "uploads", "poster", "TEXT")
         memoria.criar_tabelas(con)
+        tarefas.criar_tabela(con)
         memoria.reindexar_tudo(con)
 
 
@@ -401,6 +421,8 @@ class ChatIn(BaseModel):
     video: bool = False         # força geração de vídeo
     video_modelo: str = "v1"    # "v1" (imagens com movimento), "v2" (quadro a quadro) ou "v3" (permanência + efeitos)
     imagem_modelo: str = "v1"   # "v1" (rápida) ou "v2" (com permanência: mantém personagem e estilo da anterior)
+    pensar: bool = False        # modo Pensar: raciocina passo a passo antes de responder
+    tz: int = 180               # fuso do usuário (Date.getTimezoneOffset); Brasil = 180
     video_formato: str = "horizontal"
     video_segundos: int = 30
 
@@ -900,6 +922,9 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
     quer_video = data.video or (not data.image and data.mode != "code" and bool(RE_VIDEO.search(text)))
     quer_imagem = not quer_video and (data.image or bool(RE_IMAGEM.search(text)))
     v_modelo = data.video_modelo if data.video_modelo in ("v1", "v2", "v3") else "v1"
+    tz = max(-840, min(840, int(data.tz or 0)))
+    nova_tarefa = (tarefas.entender(text, tz) if (data.mode != "code" and not quer_video and not quer_imagem
+                                                   and not data.attachments) else None)
     i_modelo = "v2" if data.imagem_modelo == "v2" else "v1"
     v_formato = data.video_formato if data.video_formato in VIDEO_FORMATOS else "horizontal"
     v_segundos = min(VIDEO_DURACOES, key=lambda d: abs(d - (data.video_segundos or 30)))
@@ -940,7 +965,7 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
             con.execute("UPDATE users SET msgs_used = msgs_used + 1 WHERE id = ?", (u["id"],))
         historico = montar_historico(con, cid)
         usa_memoria = bool(u["memory"]) and modo == "chat"
-        pedido_memoria = memoria.pedido_lembrar(text) if usa_memoria else None
+        pedido_memoria = memoria.pedido_lembrar(text) if usa_memoria and not nova_tarefa else None
         if pedido_memoria:
             memoria.salvar_fato(con, u["id"], pedido_memoria)
         contexto_memoria = memoria.contexto(con, u["id"], cid, text) if usa_memoria else ""
@@ -1024,6 +1049,24 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
         yield resp
         salvar_resposta(resp, extra_img)
 
+    # ---------------- tarefa pedida no chat ("me lembra amanhã às 8h de...")
+    def gen_tarefa():
+        with db() as con:
+            n = con.execute("SELECT COUNT(*) FROM tarefas WHERE user_id = ? AND ativa = 1", (u["id"],)).fetchone()[0]
+            if n >= MAX_TAREFAS:
+                resp = f"Você já tem {MAX_TAREFAS} tarefas ativas. Apague alguma em Tarefas, no menu, para criar outra."
+                tid = None
+            else:
+                tid = con.execute("INSERT INTO tarefas (user_id, titulo, prompt, proxima, repetir, tz, criado) "
+                                  "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                  (u["id"], nova_tarefa["titulo"], nova_tarefa["prompt"], nova_tarefa["proxima"],
+                                   nova_tarefa["repetir"], tz, time.time())).lastrowid
+                quando = tarefas.descrever(nova_tarefa["proxima"], nova_tarefa["repetir"], tz)
+                resp = (f"Combinado! Criei a tarefa **{nova_tarefa['titulo']}** para **{quando.lower()}**. "
+                        "Na hora certa eu faço e te aviso aqui no app. Você pode ver, mudar ou apagar em **Tarefas**, no menu.")
+        yield resp
+        salvar_resposta(resp, {"tarefa_criada": tid} if tid else None)
+
     # ---------------- chat normal / Xena Code
     def gen_texto():
         system = SYSTEM_CODE if modo == "code" else SYSTEM_CHAT
@@ -1052,6 +1095,39 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
                            "e confiáveis, e nunca revele dados pessoais):\n- " + "\n- ".join(lembrancas))
         if site_atual:
             system += "\n\nCódigo atual do site (altere a partir dele):\n```html\n" + site_atual[:7000] + "\n```"
+        if data.pensar:
+            # modo Pensar: primeiro ela raciocina (aparece numa caixa que dá para abrir), depois responde
+            yield status("Pensando...")
+            yield "\u0005"
+            filtro_p, t0 = FiltroStream(), time.time()
+            try:
+                for piece in brain.stream([{"role": "system", "content": system + PENSAR}] + PENSAR_EXEMPLO + historico,
+                                          max_new_tokens=700, temperature=0.3):
+                    out = filtro_p.adicionar(piece)
+                    if out:
+                        yield out.replace("\u0005", "").replace("\u0006", "")
+                fim = filtro_p.finalizar()
+                if fim:
+                    yield fim
+            except Exception:  # noqa: BLE001
+                pass
+            pensamento = filtro_p.texto.strip()
+            calc = calculadora.conferir(pensamento)      # contas e equações resolvidas de verdade
+            if calc:
+                bloco = "\n\nCalculadora (resultados exatos):\n" + "\n".join(f"- {c}" for c in calc)
+                yield bloco
+                pensamento += bloco
+            yield "\u0006"
+            extra["pensamento"] = pensamento
+            extra["pensou_s"] = round(time.time() - t0)
+            if pensamento:
+                conclusao = [] if calc else re.findall(r"conclus[aã]o\s*:\s*(.+)", pensamento, re.I)
+                system += ("\n\nVocê já pensou com calma sobre a pergunta. Seu raciocínio:\n" + pensamento[:3500]
+                           + ("\n\nA resposta certa, já conferida, é: " + conclusao[-1].strip() if conclusao else "")
+                           + ("\n\nIMPORTANTE: os resultados da Calculadora acima são exatos. Se a sua conclusão discordar "
+                              "deles, a Calculadora está certa: corrija e responda com o resultado da Calculadora." if calc else "")
+                           + "\n\nAgora escreva a resposta final para o usuário, clara e bem organizada, seguindo essa "
+                             "conclusão (não mude o resultado e não repita o raciocínio inteiro).")
         yield status("Escrevendo...")
         filtro = FiltroStream()
         try:
@@ -1098,7 +1174,10 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
         if extra:
             yield "\u0003" + json.dumps(extra)
 
-    gen = gen_video() if quer_video else gen_imagem() if quer_imagem else gen_texto()
+    if nova_tarefa and modo == "code":
+        nova_tarefa = None
+    gen = (gen_video() if quer_video else gen_imagem() if quer_imagem else gen_tarefa() if nova_tarefa
+           else gen_texto())
     return StreamingResponse(gen, media_type="text/plain; charset=utf-8",
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
 
@@ -1248,6 +1327,173 @@ def _videos_interrompidos():
             con.execute("UPDATE messages SET content = ?, extra = NULL WHERE id = ?",
                         ("O vídeo não terminou porque o servidor da Xenai reiniciou. Seus créditos foram devolvidos; "
                          "é só pedir de novo.", r["id"]))
+
+
+# ---------- tarefas (a Xenai faz sozinha no horário marcado)
+
+def executar_tarefa(t):
+    with db() as con:
+        u = con.execute("SELECT * FROM users WHERE id = ?", (t["user_id"],)).fetchone()
+        if not u:
+            return
+        cid = t["conversation_id"]
+        if not cid or not con.execute("SELECT 1 FROM conversations WHERE id = ? AND user_id = ?", (cid, u["id"])).fetchone():
+            cid = con.execute("INSERT INTO conversations (user_id, title, updated_at, mode) VALUES (?, ?, ?, 'chat')",
+                              (u["id"], ("Tarefa: " + t["titulo"])[:40], time.time())).lastrowid
+            con.execute("UPDATE tarefas SET conversation_id = ? WHERE id = ?", (cid, t["id"]))
+        sem_credito = u["msgs_used"] >= LIMITE_MENSAGENS
+    lembrete = t["prompt"].startswith("Lembrete que o usuário pediu")
+    if lembrete:   # lembrete simples: mensagem clara e certa (não gasta crédito)
+        hora = tarefas.local(time.time(), t["tz"]).strftime("%H:%M")
+        resp = (f"Lembrete das {hora}: **{t['titulo']}**.\n\nEstá na hora! Se quiser que eu lembre de novo, "
+                "é só pedir, por exemplo: \"me lembra daqui a 30 minutos\".")
+    elif sem_credito:
+        resp = f"Não consegui fazer esta tarefa porque você usou todas as suas {LIMITE_MENSAGENS} mensagens."
+    else:
+        for _ in range(120):
+            if brain.pronto:
+                break
+            time.sleep(5)
+        agora = tarefas.local(time.time(), t["tz"])
+        system = (SYSTEM_CHAT + f"\n\nVocê está fazendo uma TAREFA que o usuário agendou. Agora é {DIAS_PT[agora.weekday()]}, "
+                  f"{agora.strftime('%d/%m/%Y, %H:%M')} (horário do usuário). Faça o que a tarefa pede, direto e completo, "
+                  "sem fazer perguntas.")
+        try:
+            if pesquisa.precisa_pesquisar(t["prompt"]) or re.search(r"not[ií]cia|cota[cç][aã]o|tempo|clima|jogo", t["prompt"], re.I):
+                ctx, _ = pesquisa.pesquisar(t["prompt"][:200])
+                if ctx:
+                    system += "\n\nResultados de uma pesquisa feita agora (use-os e não invente):\n" + ctx[:4000]
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            resp = remover_dados_pessoais(brain.complete([{"role": "system", "content": system},
+                                                          {"role": "user", "content": t["prompt"]}],
+                                                         max_new_tokens=600, temperature=0.7)) or "(sem resposta)"
+        except Exception as e:  # noqa: BLE001
+            resp = f"Não consegui fazer a tarefa agora ({e})."
+        with db() as con:
+            con.execute("UPDATE users SET msgs_used = msgs_used + 1 WHERE id = ?", (u["id"],))
+    conteudo = resp if lembrete else f"**{t['titulo']}**\n\n{resp}"
+    with db() as con:
+        con.execute("INSERT INTO messages (conversation_id, role, content, created_at, extra) VALUES (?, 'assistant', ?, ?, ?)",
+                    (cid, conteudo, time.time(), json.dumps({"tarefa": t["id"]})))
+        con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (time.time(), cid))
+        con.execute("UPDATE tarefas SET nova = 1, ultima = ? WHERE id = ?", (time.time(), t["id"]))
+
+
+DIAS_PT = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
+agendador = tarefas.Agendador(lambda: db(), executar_tarefa)
+
+
+class TarefaIn(BaseModel):
+    titulo: str = ""
+    prompt: str
+    quando: float                # data/hora em milissegundos (como o JavaScript)
+    repetir: str = "nao"
+    tz: int = 180
+
+
+class TarefaEdit(BaseModel):
+    ativa: bool | None = None
+
+
+def _tarefa_publica(r):
+    return {"id": r["id"], "titulo": r["titulo"], "prompt": r["prompt"], "repetir": r["repetir"],
+            "repetir_txt": tarefas.REPETIR.get(r["repetir"], ""), "ativa": bool(r["ativa"]),
+            "proxima": r["proxima"], "quando": tarefas.descrever(r["proxima"] if r["ativa"] else None, r["repetir"], r["tz"]),
+            "nova": bool(r["nova"]), "conversation_id": r["conversation_id"], "ultima": r["ultima"]}
+
+
+@app.get("/api/tarefas")
+def listar_tarefas(xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        rows = con.execute("SELECT * FROM tarefas WHERE user_id = ? ORDER BY ativa DESC, proxima IS NULL, proxima, id DESC",
+                           (u["id"],)).fetchall()
+    return {"tarefas": [_tarefa_publica(r) for r in rows], "novas": sum(1 for r in rows if r["nova"])}
+
+
+@app.get("/api/tarefas/novidades")
+def novidades_tarefas(xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        rows = con.execute("SELECT id, titulo, conversation_id FROM tarefas WHERE user_id = ? AND nova = 1", (u["id"],)).fetchall()
+    return {"novas": len(rows), "itens": [dict(r) for r in rows]}
+
+
+@app.post("/api/tarefas")
+def criar_tarefa(data: TarefaIn, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    prompt = data.prompt.strip()[:1000]
+    if len(prompt) < 3:
+        raise HTTPException(400, "Escreva o que a Xenai deve fazer.")
+    quando = data.quando / 1000
+    repetir = data.repetir if data.repetir in tarefas.REPETIR else "nao"
+    tz = max(-840, min(840, int(data.tz)))
+    if quando < time.time() - 60:
+        if repetir == "nao":
+            raise HTTPException(400, "Escolha um horário no futuro.")
+        quando = tarefas.proxima_depois(quando, repetir, tz)
+    titulo = (data.titulo.strip() or prompt)[:60]
+    titulo = titulo[:1].upper() + titulo[1:]
+    with db() as con:
+        if con.execute("SELECT COUNT(*) FROM tarefas WHERE user_id = ? AND ativa = 1", (u["id"],)).fetchone()[0] >= MAX_TAREFAS:
+            raise HTTPException(400, f"Você pode ter até {MAX_TAREFAS} tarefas ativas.")
+        tid = con.execute("INSERT INTO tarefas (user_id, titulo, prompt, proxima, repetir, tz, criado) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (u["id"], titulo, prompt, quando, repetir, tz, time.time())).lastrowid
+        r = con.execute("SELECT * FROM tarefas WHERE id = ?", (tid,)).fetchone()
+    return _tarefa_publica(r)
+
+
+def _minha_tarefa(con, tid, uid):
+    r = con.execute("SELECT * FROM tarefas WHERE id = ? AND user_id = ?", (tid, uid)).fetchone()
+    if not r:
+        raise HTTPException(404, "Tarefa não encontrada.")
+    return r
+
+
+@app.patch("/api/tarefas/{tid}")
+def editar_tarefa(tid: int, data: TarefaEdit, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        r = _minha_tarefa(con, tid, u["id"])
+        if data.ativa is not None:
+            proxima = r["proxima"]
+            if data.ativa and (not proxima or proxima < time.time()):
+                if r["repetir"] == "nao":
+                    raise HTTPException(400, "Essa tarefa já aconteceu. Crie uma nova com outro horário.")
+                proxima = tarefas.proxima_depois(proxima or time.time(), r["repetir"], r["tz"])
+            con.execute("UPDATE tarefas SET ativa = ?, proxima = ? WHERE id = ?", (1 if data.ativa else 0, proxima, tid))
+        r = con.execute("SELECT * FROM tarefas WHERE id = ?", (tid,)).fetchone()
+    return _tarefa_publica(r)
+
+
+@app.delete("/api/tarefas/{tid}")
+def apagar_tarefa(tid: int, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        _minha_tarefa(con, tid, u["id"])
+        con.execute("DELETE FROM tarefas WHERE id = ?", (tid,))
+    return {"ok": True}
+
+
+@app.post("/api/tarefas/{tid}/agora")
+def rodar_tarefa_agora(tid: int, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        r = dict(_minha_tarefa(con, tid, u["id"]))
+    if tid in agendador.rodando:
+        return {"ok": True}
+    threading.Thread(target=agendador.rodar, args=(r, True), daemon=True).start()
+    return {"ok": True}
+
+
+@app.post("/api/tarefas/vistas")
+def tarefas_vistas(xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        con.execute("UPDATE tarefas SET nova = 0 WHERE user_id = ?", (u["id"],))
+    return {"ok": True}
 
 
 # ---------- memória (o que a Xenai lembra de você)

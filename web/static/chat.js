@@ -12,6 +12,7 @@ let imgModelo = localStorage.getItem("xenai-img-modelo") === "v2" ? "v2" : "v1";
 let videoOpts = Object.assign({ modelo: "v1", formato: "horizontal", segundos: 30 },
   JSON.parse(localStorage.getItem("xenai-video") || "{}"));
 let searchOn = false;
+let thinkOn = localStorage.getItem("xenai-pensar") === "1";
 
 const SUGGESTIONS = {
   chat: [
@@ -178,7 +179,8 @@ function addMessage(role, text, extra = {}, idx = null) {
     }
   } else {
     el.innerHTML = `<img class="logo sm" src="/static/logo.svg" alt=""><div class="content"></div>`;
-    el.querySelector(".content").innerHTML = text ? renderMarkdown(stripSiteLine(text)) + renderExtra(extra) : "";
+    el.querySelector(".content").innerHTML = text ? htmlPensamento(extra && extra.pensamento, extra && extra.pensou_s)
+      + renderMarkdown(stripSiteLine(text)) + renderExtra(extra) : "";
     if (extra && extra.pendente && extra.job) acompanharVideo(el, extra.job, extra.video);
   }
   thread().appendChild(el);
@@ -223,6 +225,7 @@ function updateTools() {
   renderVideoOpts();
   renderImgOpts();
   $("t-search").classList.toggle("on", searchOn);
+  $("t-think").classList.toggle("on", thinkOn && !imageMode && !videoMode);
   if (currentMode !== "code") {
     $("input").placeholder = imageMode ? "Descreva a imagem que você quer gerar"
       : videoMode ? "Descreva o vídeo que você quer"
@@ -377,6 +380,7 @@ async function send() {
       body: JSON.stringify({
         message: text, attachments: attachments.map((a) => a.id), mode: currentMode,
         search: searchOn ? "on" : "auto", image: imageMode, video: videoMode,
+        pensar: thinkOn && !imageMode && !videoMode, tz: new Date().getTimezoneOffset(),
         imagem_modelo: imgModelo, video_modelo: videoOpts.modelo, video_formato: videoOpts.formato, video_segundos: videoOpts.segundos,
       }),
     });
@@ -392,7 +396,11 @@ async function send() {
       const [body] = raw.split("\u0003");
       const statuses = [...body.matchAll(/\u0001([^\u0002]*)\u0002/g)];
       const visible = body.replace(/\u0001[^\u0002]*\u0002?/g, "");
-      if (visible.trim() && !jobVisto) {
+      const sep = separarPensamento(visible);
+      if (sep.pens !== null && !jobVisto) {
+        pararGen(content);
+        mostrarPensando(content, sep);
+      } else if (visible.trim() && !jobVisto) {
         pararGen(content);
         content.classList.add("writing");
         content.innerHTML = comMagia(renderMarkdown(stripSiteLine(visible)));
@@ -407,7 +415,9 @@ async function send() {
     try { extra = extraJson ? JSON.parse(extraJson) : {}; } catch { /* ignora */ }
     pararGen(content);
     content.classList.remove("writing");
-    content.innerHTML = renderMarkdown(stripSiteLine(visible || "(sem resposta)")) + renderExtra(extra);
+    const fimSep = separarPensamento(visible);
+    content.innerHTML = htmlPensamento(extra.pensamento ?? fimSep.pens, extra.pensou_s)
+      + renderMarkdown(stripSiteLine(fimSep.resp || "(sem resposta)")) + renderExtra(extra);
     content.querySelectorAll("img.gen, video.gen-video").forEach((m) => m.classList.add("reveal"));
     setIdx(el, base + 1);
     scrollDown();
@@ -552,6 +562,11 @@ $("close-side").onclick = () => toggleSidebar(false);
 $("open-side").onclick = () => toggleSidebar(true);
 $("t-attach").onclick = () => $("file").click();
 $("file").onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ""; };
+$("t-think").onclick = () => {
+  thinkOn = !thinkOn; localStorage.setItem("xenai-pensar", thinkOn ? "1" : "0");
+  if (thinkOn) { imageMode = false; videoMode = false; }
+  updateTools(); $("input").focus();
+};
 $("t-image").onclick = () => { imageMode = !imageMode; if (imageMode) { searchOn = false; videoMode = false; } updateTools(); $("input").focus(); };
 $("t-video").onclick = () => { videoMode = !videoMode; if (videoMode) { searchOn = false; imageMode = false; } updateTools(); $("input").focus(); };
 $("t-search").onclick = () => { searchOn = !searchOn; if (searchOn) { imageMode = false; videoMode = false; } updateTools(); $("input").focus(); };
@@ -908,3 +923,121 @@ function acompanharVideo(el, jid, op) {
   };
   setTimeout(tick, 1200);
 }
+
+
+// ---------- modo Pensar: o raciocínio aparece numa caixa que dá para abrir ----------
+function separarPensamento(v) {
+  const i = v.indexOf("\u0005");
+  if (i < 0) return { pens: null, resp: v, pensando: false };
+  const j = v.indexOf("\u0006", i);
+  return { pens: v.slice(i + 1, j < 0 ? undefined : j), resp: v.slice(0, i) + (j < 0 ? "" : v.slice(j + 1)), pensando: j < 0 };
+}
+function htmlPensamento(pens, secs, aberto = false, pensando = false) {
+  if (pens == null || (!pensando && !String(pens).trim())) return "";
+  const rot = pensando ? "Pensando..." : secs ? `Pensou por ${secs} s` : "Pensou";
+  return `<details class="pensar${pensando ? " ativo" : ""}"${aberto ? " open" : ""}><summary>${ESTRELA}<span>${rot}</span>${icon("chev")}</summary>
+    <div class="pensar-txt">${renderMarkdown(String(pens).trim() || "...")}</div></details>`;
+}
+function mostrarPensando(content, { pens, resp, pensando }) {
+  let box = content.querySelector(":scope > details.pensar");
+  if (!box) {
+    content.innerHTML = htmlPensamento(pens, 0, true, true) + `<div class="resp"></div>`;
+    box = content.querySelector(":scope > details.pensar");
+    content._t0 = performance.now();
+  }
+  const secs = Math.round((performance.now() - (content._t0 || performance.now())) / 1000);
+  box.classList.toggle("ativo", pensando);
+  box.querySelector("summary span").textContent = pensando ? `Pensando... ${secs ? secs + " s" : ""}` : `Pensou por ${secs} s`;
+  box.querySelector(".pensar-txt").innerHTML = (pensando ? comMagia(renderMarkdown(pens.trim() || "...")) : renderMarkdown(pens.trim() || "..."));
+  if (!pensando && !box.dataset.fechou) { box.open = false; box.dataset.fechou = "1"; }
+  const r = content.querySelector(":scope > .resp");
+  content.classList.toggle("writing", !pensando && !!resp.trim());
+  r.innerHTML = resp.trim() ? comMagia(renderMarkdown(stripSiteLine(resp))) : "";
+  if (pensando) { const t = box.querySelector(".pensar-txt"); t.scrollTop = t.scrollHeight; }
+}
+
+// ---------- Tarefas ----------
+function dataLocalInput(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+async function carregarTarefas() {
+  const r = await (await api("/api/tarefas")).json();
+  const box = $("t-lista");
+  if (!r.tarefas.length) {
+    box.innerHTML = `<div class="t-vazio">${icon("tasks", "i")}<span>Nenhuma tarefa ainda.</span></div>`;
+    return;
+  }
+  box.innerHTML = "";
+  for (const t of r.tarefas) {
+    const el = document.createElement("div");
+    el.className = "card t-item" + (t.ativa ? "" : " off") + (t.nova ? " nova" : "");
+    el.innerHTML = `<div class="t-info"><b></b><small>${icon("clock", "i sm")}<span></span></small></div>
+      <div class="t-acts">
+        ${t.conversation_id ? `<button class="icon-btn" data-a="abrir" title="Ver resultados">${icon("msg")}</button>` : ""}
+        <button class="icon-btn" data-a="agora" title="Fazer agora">${icon("play")}</button>
+        <label class="switch" title="${t.ativa ? "Pausar" : "Ativar"}"><input type="checkbox" ${t.ativa ? "checked" : ""}><span></span></label>
+        <button class="icon-btn" data-a="apagar" title="Apagar">${icon("trash")}</button>
+      </div>`;
+    el.querySelector("b").textContent = t.titulo;
+    el.querySelector("small span").textContent = t.ativa ? t.quando : (t.proxima ? "Pausada" : "Concluída");
+    el.querySelector("input").onchange = async (e) => {
+      const res = await api(`/api/tarefas/${t.id}`, { method: "PATCH", body: JSON.stringify({ ativa: e.target.checked }) }).catch((err) => { alert(err.message); });
+      carregarTarefas();
+    };
+    el.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
+      if (b.dataset.a === "abrir") { $("tarefas").classList.add("hidden"); openConversation(t.conversation_id); }
+      if (b.dataset.a === "apagar" && confirm("Apagar esta tarefa?")) { await api(`/api/tarefas/${t.id}`, { method: "DELETE" }); carregarTarefas(); }
+      if (b.dataset.a === "agora") {
+        await api(`/api/tarefas/${t.id}/agora`, { method: "POST" });
+        b.innerHTML = `<div class="spinner"></div>`; b.disabled = true;
+        setTimeout(() => { carregarTarefas(); loadConversations(); }, 20000);
+      }
+    });
+    box.appendChild(el);
+  }
+}
+async function abrirTarefas() {
+  const d = new Date(Date.now() + 60 * 60 * 1000); d.setMinutes(0, 0, 0);
+  if (!$("t-quando").value) $("t-quando").value = dataLocalInput(d);
+  $("t-erro").classList.add("hidden");
+  $("tarefas").classList.remove("hidden");
+  await carregarTarefas();
+  api("/api/tarefas/vistas", { method: "POST" }).then(() => verNovidades(true));
+  if (window.innerWidth < 768) toggleSidebar(false);
+}
+$("open-tarefas").onclick = abrirTarefas;
+$("close-tarefas").onclick = () => $("tarefas").classList.add("hidden");
+$("t-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const prompt = $("t-prompt").value.trim();
+  const quando = new Date($("t-quando").value).getTime();
+  if (!prompt || !quando) return;
+  try {
+    await api("/api/tarefas", { method: "POST", body: JSON.stringify({ prompt, quando, repetir: $("t-repetir").value, tz: new Date().getTimezoneOffset() }) });
+    $("t-prompt").value = "";
+    $("t-erro").classList.add("hidden");
+    if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+    carregarTarefas();
+  } catch (err) { $("t-erro").textContent = err.message; $("t-erro").classList.remove("hidden"); }
+};
+let novasAntes = null;
+async function verNovidades(silencio = false) {
+  try {
+    const r = await (await api("/api/tarefas/novidades")).json();
+    $("t-badge").textContent = r.novas;
+    $("t-badge").classList.toggle("hidden", !r.novas);
+    $("open-side").classList.toggle("tem-novidade", r.novas > 0);
+    if (!silencio && novasAntes !== null && r.novas > novasAntes) {
+      loadConversations();
+      const t = r.itens[r.itens.length - 1];
+      if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
+        try { new Notification("Xenai: tarefa feita", { body: t ? t.titulo : "", icon: "/static/logo.svg" }); } catch { /* ignora */ }
+      }
+      if (t && t.conversation_id === currentId && !busy) openConversation(currentId);
+    }
+    novasAntes = r.novas;
+  } catch { /* sem conexão: tenta de novo depois */ }
+}
+setInterval(verNovidades, 45000);
+setTimeout(verNovidades, 3000);
