@@ -69,22 +69,9 @@ html.tema-natal {
   --magic: linear-gradient(90deg, #e63946, #fbbf24 35%, #22c55e 65%, #e63946);
   --glass-border: rgba(255,255,255,.16);
 }
-html.tema-natal .aurora i:nth-child(1) { background: radial-gradient(circle, #e63946, transparent 65%); }
-html.tema-natal .aurora i:nth-child(2) { background: radial-gradient(circle, #16a34a, transparent 65%); }
-html.tema-natal .aurora i:nth-child(3) { background: radial-gradient(circle, #fbbf24, transparent 65%); }
-html.tema-natal .sidebar { background: rgba(8, 12, 26, .55); }
-html.tema-natal .composer { background: rgba(14, 20, 40, .5); }
-html.tema-natal .modal { background: rgba(10, 14, 30, .78); }
-html.tema-natal .msg.user .bubble { background: linear-gradient(135deg, rgba(230,57,70,.28), rgba(22,163,74,.16)); border-color: rgba(255,255,255,.2); }
-html.tema-natal .conv.active { background: linear-gradient(90deg, rgba(230,57,70,.32), rgba(22,163,74,.08)); }
-html.tema-natal .suggestions button { background: rgba(10, 16, 34, .45); }
-html.tema-natal .suggestions button:hover { border-color: rgba(251,191,36,.6); }
 html.tema-natal .suggestions button svg.i { color: #fbbf24; }
 html.tema-natal .tool.on { background: rgba(230,57,70,.22); color: #ffb3b3; }
 html.tema-natal .switch input:checked + span { background: #16a34a; }
-html.tema-natal .send:not(:disabled):hover { box-shadow: 0 0 26px rgba(230,57,70,.65); }
-html.tema-natal .callhere-btn { background: linear-gradient(135deg, #e63946, #b91c1c 55%, #15803d); border-color: rgba(255,255,255,.35); }
-html.tema-natal body.thinking .composer { box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 40px rgba(230,57,70,.3), 0 0 90px rgba(22,163,74,.22); }
 html.tema-natal .status .shine, html.tema-natal .status {
   background: linear-gradient(90deg, #9aa3b5 0%, #fff 18%, #ff8a8a 32%, #fde047 48%, #4ade80 60%, #9aa3b5 75%);
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -92,11 +79,6 @@ html.tema-natal .welcome .logo.lg { filter: drop-shadow(0 0 30px rgba(230,57,70,
 html.tema-natal .side-btn svg.i, html.tema-natal .tool svg.i { transition: color .2s; }
 html.tema-natal .side-btn:hover svg.i, html.tema-natal .tool:hover svg.i { color: #fbbf24; }
 html.tema-natal .t-badge { color: #fff; }
-/* borda em bastão de doce enquanto ela pensa */
-html.tema-natal .composer::before { background: repeating-linear-gradient(-45deg, #e63946 0 9px, #fff 9px 18px, #16a34a 18px 27px, #fff 27px 36px);
-  background-size: 51px 51px; }
-html.tema-natal body.thinking .composer::before { animation: bengala .9s linear infinite; }
-@keyframes bengala { to { background-position: 51px 0; } }
 
 /* ---------- animação ao escrever: floco de neve girando com faíscas coloridas ---------- */
 html.tema-natal .magic svg, html.tema-anonovo .magic svg { display: none; }
@@ -110,7 +92,6 @@ html.tema-natal .magic i { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
 html.tema-natal .magic i:nth-of-type(2) { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
 html.tema-natal .magic i:nth-of-type(3) { background: #fde047; box-shadow: 0 0 6px #fbbf24; }
 html.tema-natal .magic i:nth-of-type(4) { background: #fff; box-shadow: 0 0 6px #fff; }
-html.tema-natal .content.writing::after { background: radial-gradient(60% 100% at 50% 100%, rgba(230,57,70,.16), transparent 70%); }
 html.tema-natal body.thinking .msg.assistant:last-child > .logo.sm { animation: magiaNatal 2.2s ease-in-out infinite; }
 @keyframes magiaNatal { 50% { filter: drop-shadow(0 0 12px rgba(239,68,68,1)) drop-shadow(0 0 22px rgba(34,197,94,.7)); transform: rotate(-8deg) scale(1.08); } }
 html.tema-natal .gen-box .bar i, html.tema-natal .gen-box .bar span { box-shadow: 0 0 12px rgba(230,57,70,.9); }
@@ -124,30 +105,15 @@ html.tema-anonovo {
   --magic: linear-gradient(90deg, #f59e0b, #fff7d1 35%, #fcd34d 60%, #f59e0b);
   --glass-border: rgba(252,211,77,.18);
 }
-html.tema-anonovo .aurora i:nth-child(1) { background: radial-gradient(circle, #fcd34d, transparent 65%); }
-html.tema-anonovo .aurora i:nth-child(2) { background: radial-gradient(circle, #60a5fa, transparent 65%); }
-html.tema-anonovo .aurora i:nth-child(3) { background: radial-gradient(circle, #f472b6, transparent 65%); }
-html.tema-anonovo .sidebar { background: rgba(6, 8, 22, .58); }
-html.tema-anonovo .composer { background: rgba(14, 16, 36, .52); }
-html.tema-anonovo .modal { background: rgba(8, 10, 26, .8); }
-html.tema-anonovo .msg.user .bubble { background: linear-gradient(135deg, rgba(252,211,77,.2), rgba(96,165,250,.1)); border-color: rgba(252,211,77,.25); }
-html.tema-anonovo .conv.active { background: linear-gradient(90deg, rgba(252,211,77,.24), rgba(252,211,77,.04)); }
-html.tema-anonovo .suggestions button { background: rgba(10, 12, 30, .45); }
-html.tema-anonovo .suggestions button:hover { border-color: rgba(252,211,77,.6); }
 html.tema-anonovo .suggestions button svg.i { color: #fcd34d; }
 html.tema-anonovo .tool.on { background: rgba(252,211,77,.18); color: #fde68a; }
 html.tema-anonovo .switch input:checked + span { background: #f59e0b; }
-html.tema-anonovo .send { color: #2a1a00; }
-html.tema-anonovo .send:not(:disabled):hover { box-shadow: 0 0 26px rgba(252,211,77,.65); }
-html.tema-anonovo .callhere-btn { background: linear-gradient(135deg, #fde68a, #f59e0b 60%, #b45309); color: #2a1a00; border-color: rgba(255,255,255,.4); }
-html.tema-anonovo body.thinking .composer { box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 40px rgba(252,211,77,.3), 0 0 90px rgba(96,165,250,.2); }
 html.tema-anonovo .status .shine, html.tema-anonovo .status {
   background: linear-gradient(90deg, #9aa3b5 0%, #fff 18%, #fde68a 34%, #f59e0b 48%, #93c5fd 60%, #9aa3b5 75%);
   background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; }
 html.tema-anonovo .welcome .logo.lg { filter: drop-shadow(0 0 30px rgba(252,211,77,.55)) drop-shadow(0 0 60px rgba(96,165,250,.25)); }
 html.tema-anonovo .side-btn:hover svg.i, html.tema-anonovo .tool:hover svg.i { color: #fcd34d; }
 html.tema-anonovo .t-badge { color: #2a1a00; }
-html.tema-anonovo .composer::before { background: conic-gradient(from var(--ang), #fcd34d, #fff, #60a5fa, #f472b6, #fcd34d); }
 /* ao escrever: fogo de artifício estourando */
 html.tema-anonovo .magic::before { animation: estourar 1.4s ease-out infinite;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fcd34d' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8'/%3E%3Ccircle cx='12' cy='12' r='1.6' fill='%23fff'/%3E%3C/svg%3E");
@@ -157,7 +123,6 @@ html.tema-anonovo .magic i { background: #fcd34d; box-shadow: 0 0 6px #f59e0b; }
 html.tema-anonovo .magic i:nth-of-type(2) { background: #fff; box-shadow: 0 0 6px #fff; }
 html.tema-anonovo .magic i:nth-of-type(3) { background: #93c5fd; box-shadow: 0 0 6px #60a5fa; }
 html.tema-anonovo .magic i:nth-of-type(4) { background: #f9a8d4; box-shadow: 0 0 6px #f472b6; }
-html.tema-anonovo .content.writing::after { background: radial-gradient(60% 100% at 50% 100%, rgba(252,211,77,.16), transparent 70%); }
 html.tema-anonovo body.thinking .msg.assistant:last-child > .logo.sm { animation: magiaAno 2.2s ease-in-out infinite; }
 @keyframes magiaAno { 50% { filter: drop-shadow(0 0 12px rgba(252,211,77,1)) drop-shadow(0 0 22px rgba(96,165,250,.7)); transform: scale(1.1); } }
 
@@ -166,6 +131,5 @@ html.tema-anonovo body.thinking .msg.assistant:last-child > .logo.sm { animation
 }
 
 /* caixa de texto legível em cima da neve; Papai Noel some de vez se a tela for estreita demais */
-html.tema-natal .composer, html.tema-anonovo .composer { background: rgba(12, 16, 34, .86); }
 html.tema-natal .composer textarea::placeholder, html.tema-anonovo .composer textarea::placeholder { color: #aab3c8; }
 @media (min-width: 721px) and (max-width: 1180px) { .noel-box { display: none; } }

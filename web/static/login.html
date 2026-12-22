@@ -6,7 +6,7 @@
 <title>Xenai: Entrar</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#212121">
 <script>
 /* modo leve: liga sozinho em celular/app/aparelho fraco; pode ser trocado nas Configurações */
 (function () {
@@ -16,8 +16,9 @@
   if (pref === "leve" || (pref !== "completo" && fraco)) document.documentElement.classList.add("lite");
 })();
 </script>
-<link rel="stylesheet" href="/static/style.css?v=1222p">
-<link rel="stylesheet" href="/static/tema.css?v=1222p">
+<link rel="stylesheet" href="/static/style.css?v=1222q">
+<link rel="stylesheet" href="/static/tema.css?v=1222q">
+<link rel="stylesheet" href="/static/chatgpt.css?v=1222q">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -112,7 +113,7 @@ $("form").onsubmit = async (e) => {
   }, { passive: true });
 })();
 </script>
-<script src="/static/tema.js?v=1222p"></script>
+<script src="/static/tema.js?v=1222q"></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});</script>
 </body>
 </html>
