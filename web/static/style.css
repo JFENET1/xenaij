@@ -199,3 +199,148 @@ svg.i.sm { width: 16px; height: 16px; }
   .credits .lbl { display: none; }
   .tool .lbl { display: none; }
 }
+
+/* =====================================================================
+   VIDRO LÍQUIDO + LUZ DINÂMICA
+   ===================================================================== */
+@property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+
+:root {
+  --glass: rgba(255, 255, 255, .055);
+  --glass-strong: rgba(255, 255, 255, .085);
+  --glass-border: rgba(255, 255, 255, .13);
+  --glass-hi: rgba(255, 255, 255, .22);
+  --blur: blur(26px) saturate(170%);
+  --g-blue: #4285f4; --g-red: #ea4335; --g-yellow: #fbbc04; --g-green: #34a853;
+  --mx: 50vw; --my: 30vh;
+}
+html, body { background: #07070a; }
+
+/* fundo de luzes (aurora) */
+.aurora { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.aurora i { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .55; mix-blend-mode: screen; will-change: transform; }
+.aurora i:nth-child(1) { width: 46vmax; height: 46vmax; background: radial-gradient(circle, var(--accent), transparent 65%);
+  top: -14vmax; left: -10vmax; animation: drift1 22s ease-in-out infinite alternate; }
+.aurora i:nth-child(2) { width: 40vmax; height: 40vmax; background: radial-gradient(circle, var(--g-blue), transparent 65%);
+  bottom: -16vmax; right: -12vmax; animation: drift2 26s ease-in-out infinite alternate; opacity: .42; }
+.aurora i:nth-child(3) { width: 30vmax; height: 30vmax; background: radial-gradient(circle, var(--g-red), transparent 65%);
+  top: 40%; left: 55%; animation: drift3 30s ease-in-out infinite alternate; opacity: .22; }
+.aurora i:nth-child(4) { width: 26vmax; height: 26vmax; background: radial-gradient(circle, var(--g-green), transparent 65%);
+  top: 55%; left: 8%; animation: drift2 34s ease-in-out infinite alternate-reverse; opacity: .2; }
+@keyframes drift1 { to { transform: translate(18vmax, 12vmax) scale(1.15); } }
+@keyframes drift2 { to { transform: translate(-16vmax, -10vmax) scale(1.2); } }
+@keyframes drift3 { to { transform: translate(-22vmax, 8vmax) scale(.85); } }
+/* luz que segue o dedo/mouse */
+.aurora::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(600px circle at var(--mx) var(--my), rgba(255, 236, 170, .10), transparent 60%); }
+/* textura sutil para o vidro "pegar" luz */
+.aurora::before { content: ""; position: absolute; inset: 0; opacity: .05;
+  background-image: radial-gradient(rgba(255,255,255,.8) 1px, transparent 1px); background-size: 3px 3px; }
+
+/* a Xenai "respira" a luz quando está pensando */
+body.thinking .aurora i { animation-duration: 6s, 6s; opacity: .75; }
+body.thinking .aurora i:nth-child(1) { animation: drift1 7s ease-in-out infinite alternate, pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .95; filter: blur(70px); } }
+
+.app, .auth-wrap { position: relative; z-index: 1; }
+.auth-wrap { background: transparent; }
+
+/* ---------- superfícies de vidro ---------- */
+.sidebar, .composer, .modal, .card, .msg.user .bubble, .suggestions button, .credits span, .chip,
+.tabs, .auth-card, .sources a, .conv.active, .user-box:hover, .site-card, .content pre {
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.sidebar { background: rgba(14, 14, 18, .52); border-right: 1px solid var(--glass-border);
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.04); }
+.main { background: transparent; }
+.msg.user .bubble { background: var(--glass-strong); border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 8px 30px rgba(0,0,0,.25); }
+.suggestions button { background: var(--glass); border: 1px solid var(--glass-border); position: relative; overflow: hidden;
+  transition: transform .25s cubic-bezier(.2,.8,.2,1), background .25s, border-color .25s; }
+.suggestions button::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(240px circle at var(--lx, 50%) var(--ly, 50%), rgba(250,204,21,.18), transparent 60%);
+  opacity: 0; transition: opacity .25s; }
+.suggestions button:hover { transform: translateY(-3px); background: var(--glass-strong); border-color: rgba(250,204,21,.45); }
+.suggestions button:hover::before { opacity: 1; }
+.credits span { background: var(--glass); border: 1px solid var(--glass-border); }
+.conv:hover { background: rgba(255,255,255,.05); }
+.conv.active { background: rgba(255,255,255,.09); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+.side-btn:hover, .icon-btn:hover, .tool:hover { background: rgba(255,255,255,.08); }
+.chip { background: var(--glass-strong); border-color: var(--glass-border); }
+.content pre { background: rgba(0,0,0,.45); border-color: var(--glass-border); }
+.content img.gen { box-shadow: 0 20px 60px rgba(0,0,0,.45), 0 0 0 1px var(--glass-border); }
+.sources a { background: var(--glass); border: 1px solid var(--glass-border); }
+
+/* vidro líquido: reflexo especular no topo */
+.composer, .modal, .card, .auth-card { position: relative; }
+.composer::after, .modal::after, .auth-card::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(160deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,.03) 28%, transparent 50%,
+              rgba(255,255,255,.04) 85%, rgba(255,255,255,.10) 100%);
+  mix-blend-mode: overlay;
+}
+
+/* ---------- caixa de mensagem com borda de luz ---------- */
+.composer { background: rgba(28, 28, 34, .55); border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 18px 50px rgba(0,0,0,.45); isolation: isolate; }
+.composer::before { content: ""; position: absolute; inset: -1.5px; border-radius: inherit; padding: 1.5px; z-index: -1;
+  background: conic-gradient(from var(--ang), var(--g-blue), var(--g-red), var(--g-yellow), var(--g-green), var(--g-blue));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude; opacity: 0; transition: opacity .4s; }
+.composer:focus-within::before { opacity: .55; animation: spinAng 6s linear infinite; }
+body.thinking .composer::before { opacity: 1; animation: spinAng 2.2s linear infinite; }
+body.thinking .composer { box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 40px rgba(66,133,244,.25), 0 0 80px rgba(250,204,21,.18); }
+@keyframes spinAng { to { --ang: 360deg; } }
+.composer:focus-within { border-color: transparent; }
+
+.send { box-shadow: 0 0 0 0 rgba(250,204,21,.0); transition: box-shadow .3s, transform .15s; }
+.send:not(:disabled):hover { box-shadow: 0 0 24px rgba(250,204,21,.55); transform: scale(1.06); }
+.send:disabled { background: rgba(255,255,255,.12); color: rgba(255,255,255,.35); }
+
+/* ---------- texto "pensando" com brilho estilo Google ---------- */
+.status { font-weight: 500; }
+.status .shine, .status { background: linear-gradient(90deg, #9aa0a6 0%, #fff 20%, var(--g-blue) 35%, var(--accent) 50%, #9aa0a6 70%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 2.2s linear infinite; }
+.status .spinner { border-color: rgba(255,255,255,.15); border-top-color: var(--accent); }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+
+/* logo com aura */
+.welcome .logo.lg { filter: drop-shadow(0 0 28px rgba(250,204,21,.45)); animation: float 6s ease-in-out infinite; }
+@keyframes float { 50% { transform: translateY(-8px); } }
+body.thinking .msg.assistant:last-child .logo.sm { animation: glow 1.4s ease-in-out infinite; }
+@keyframes glow { 50% { filter: drop-shadow(0 0 10px rgba(250,204,21,.9)) drop-shadow(0 0 18px rgba(66,133,244,.6)); } }
+.welcome h2 { background: linear-gradient(90deg, #fff, #fde68a 45%, #93c5fd 90%); -webkit-background-clip: text;
+  background-clip: text; color: transparent; }
+
+/* mensagens entrando suavemente */
+.msg { animation: rise .45s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.99); } }
+
+/* ---------- modal / login ---------- */
+.overlay { background: rgba(0,0,0,.35); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.modal { background: rgba(24, 24, 30, .62); border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 30px 80px rgba(0,0,0,.55); animation: pop .3s cubic-bezier(.2,.8,.2,1); }
+@keyframes pop { from { opacity: 0; transform: scale(.96) translateY(8px); } }
+.modal header { border-bottom-color: var(--glass-border); }
+.card { background: var(--glass); border: 1px solid var(--glass-border); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
+.auth-card { background: rgba(22, 22, 28, .5); border: 1px solid var(--glass-border); border-radius: 26px; padding: 34px 28px;
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 30px 80px rgba(0,0,0,.5); }
+.tabs { background: rgba(255,255,255,.06); border: 1px solid var(--glass-border); }
+.tabs button.active { background: rgba(255,255,255,.12); box-shadow: inset 0 1px 0 rgba(255,255,255,.15); }
+.field input { background: rgba(0,0,0,.25); border-color: var(--glass-border); }
+.btn-primary { box-shadow: 0 8px 30px rgba(250,204,21,.25); }
+.btn-primary:hover { box-shadow: 0 10px 40px rgba(250,204,21,.45); }
+.switch input:checked + span { box-shadow: 0 0 16px rgba(250,204,21,.55); }
+.meter { background: rgba(255,255,255,.08); }
+.meter i { background: linear-gradient(90deg, var(--accent), #fde68a); box-shadow: 0 0 12px rgba(250,204,21,.6); }
+
+@media (max-width: 768px) {
+  .sidebar { background: rgba(14, 14, 18, .78); }
+  .aurora i { filter: blur(70px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aurora i, .welcome .logo.lg, .msg, .composer::before, .status { animation: none !important; }
+}
+.credits .lbl { background: none !important; border: 0 !important; padding: 0 !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }

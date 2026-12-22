@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div class="auth-wrap">
   <div class="auth-card">
     <img class="logo lg" src="/static/logo.svg" alt="Xenai" style="margin:0 auto">
@@ -78,6 +79,12 @@ $("form").onsubmit = async (e) => {
     $("submit").disabled = false;
   }
 };
+</script>
+<script id="xenai-light">
+addEventListener("pointermove", (e) => {
+  document.documentElement.style.setProperty("--mx", e.clientX + "px");
+  document.documentElement.style.setProperty("--my", e.clientY + "px");
+}, { passive: true });
 </script>
 </body>
 </html>

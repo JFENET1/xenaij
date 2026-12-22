@@ -278,6 +278,7 @@ async function send() {
   const ready = pending.filter((a) => a.id);
   if ((!text && !ready.length) || busy || pending.some((a) => a.kind === "loading")) return;
   busy = true;
+  document.body.classList.add("thinking");
   const attachments = ready.slice();
   pending = []; renderPending();
   $("input").value = "";
@@ -291,7 +292,7 @@ async function send() {
     addMessage("user", text, { attachments });
     const el = addMessage("assistant", "");
     const content = el.querySelector(".content");
-    const setStatus = (s) => { content.innerHTML = `<div class="status"><div class="spinner"></div>${esc(s)}</div>`; };
+    const setStatus = (s) => { content.innerHTML = `<div class="status"><div class="spinner"></div><span class="shine">${esc(s)}</span></div>`; };
     setStatus("Pensando...");
 
     const r = await api(`/api/conversations/${currentId}/chat`, {
@@ -331,6 +332,7 @@ async function send() {
     if (err.message !== "unauthorized") addMessage("assistant", "Aviso: " + err.message);
   } finally {
     busy = false;
+    document.body.classList.remove("thinking");
     updateSend();
     refreshUser();
     $("input").focus();
@@ -405,3 +407,15 @@ document.addEventListener("paste", (e) => {
   showWelcome();
   loadConversations();
 })();
+
+// ---------- luz dinâmica ----------
+addEventListener("pointermove", (e) => {
+  document.documentElement.style.setProperty("--mx", e.clientX + "px");
+  document.documentElement.style.setProperty("--my", e.clientY + "px");
+  const card = e.target.closest && e.target.closest(".suggestions button");
+  if (card) {
+    const r = card.getBoundingClientRect();
+    card.style.setProperty("--lx", `${e.clientX - r.left}px`);
+    card.style.setProperty("--ly", `${e.clientY - r.top}px`);
+  }
+}, { passive: true });
