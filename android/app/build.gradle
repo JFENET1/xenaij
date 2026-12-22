@@ -1,0 +1,36 @@
+plugins { id "com.android.application" }
+
+// Endereço do site da Xenai (pode trocar ao compilar: ./gradlew assembleRelease -PxenaiUrl=https://...)
+def xenaiUrl = project.findProperty("xenaiUrl") ?: "https://xenai.tail58cd2d.ts.net/"
+
+android {
+    namespace "com.xenai.app"
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.xenai.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+        buildConfigField "String", "XENAI_URL", "\"${xenaiUrl}\""
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            storeFile file("xenai.keystore")
+            storePassword System.getenv("XENAI_KS_PASS") ?: ""
+            keyAlias "xenai"
+            keyPassword System.getenv("XENAI_KS_PASS") ?: ""
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

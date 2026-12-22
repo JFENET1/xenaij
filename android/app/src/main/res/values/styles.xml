@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="XenaiTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#FACC15</item>
+        <item name="android:colorAccent">#FACC15</item>
+        <item name="android:statusBarColor">#111111</item>
+        <item name="android:navigationBarColor">#1A1A1A</item>
+        <item name="android:windowBackground">#111111</item>
+    </style>
+</resources>

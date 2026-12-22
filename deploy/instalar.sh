@@ -12,7 +12,7 @@ PORT="${XENAI_PORT:-8000}"
 
 echo "==> Instalando pacotes do sistema"
 sudo apt-get update -y
-sudo apt-get install -y git python3 python3-venv python3-pip curl
+sudo apt-get install -y git python3 python3-venv python3-pip curl tesseract-ocr tesseract-ocr-por
 
 echo "==> Baixando o projeto em $DIR"
 if [ -d "$DIR/.git" ]; then
@@ -36,6 +36,13 @@ pip install -r web/requirements.txt
 echo "==> Montando o modelo da Xenai (baixa ~1 GB do Hugging Face)"
 (cd qwen && python montar_modelo.py --lora xenai-chat-lora --saida xenai-chat)
 
+echo "==> Baixando o modelo de imagens SD-Turbo (~2,5 GB)"
+python - <<'PY'
+from huggingface_hub import snapshot_download
+snapshot_download("stabilityai/sd-turbo", local_dir="imagem/sd-turbo",
+                  allow_patterns=["*.json", "*.txt", "*fp16.safetensors"])
+PY
+
 echo "==> Criando o serviço systemd 'xenai'"
 sudo tee /etc/systemd/system/xenai.service >/dev/null <<EOF
 [Unit]
@@ -47,6 +54,7 @@ User=$USER
 WorkingDirectory=$DIR/web
 Environment=XENAI_MODEL=$DIR/qwen/xenai-chat
 Environment=XENAI_DB=$DIR/web/xenai.db
+Environment=XENAI_IMG_MODEL=$DIR/imagem/sd-turbo
 ExecStart=$DIR/venv/bin/uvicorn app:app --host 127.0.0.1 --port $PORT
 Restart=always
 

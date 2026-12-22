@@ -1,6 +1,11 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
+python-multipart>=0.0.9
 transformers>=4.45
 peft>=0.12
 accelerate>=0.30
 huggingface_hub>=0.24
+diffusers>=0.30
+pillow>=10
+pypdf>=4
+python-docx>=1.1

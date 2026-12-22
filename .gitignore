@@ -7,3 +7,5 @@ web/xenai.db
 web/server.log
 qwen/base*/
 qwen/xenai-chat/
+web/media/
+imagem/
