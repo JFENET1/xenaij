@@ -19,6 +19,8 @@ import hashlib
 import hmac
 import json
 import os
+import queue
+import random
 import re
 import secrets
 import sqlite3
@@ -55,7 +57,8 @@ UPLOADS.mkdir(parents=True, exist_ok=True)
 SESSION_DAYS = 30
 LIMITE_MENSAGENS = 401
 LIMITE_IMAGENS = 230
-CENAS_VIDEO = 4            # um vídeo usa 4 créditos de imagem (uma imagem por cena)
+VIDEO_DURACOES = (15, 30, 60, 120, 180, 300)   # segundos que o usuário pode escolher
+VIDEO_FORMATOS = ("horizontal", "vertical", "quadrado")
 ARQUIVOS = MEDIA / "arquivos"
 ARQUIVOS.mkdir(parents=True, exist_ok=True)
 
@@ -268,6 +271,58 @@ class Brain:
 brain = Brain(MODEL_PATH, GGUF_PATH)
 trabalhador = memoria.Trabalhador(lambda: db(), brain)
 
+# ---------- descrições para o gerador de imagens (ele só entende inglês)
+_PT = re.compile(r"[ãõçáéíóúâêôà]|\b(um|uma|uns|com|está|estão|lendo|embaixo|sobre|para|cachecol|desenho|"
+                 r"animado|gato|cachorro|raposa|menina|menino|mulher|homem|árvore|floresta|noite|cidade|"
+                 r"azul|vermelho|verde|amarelo|roxo|preto|branco|laranja|na|da|em|ela|ele)\b", re.I)
+_EXEMPLOS_IMG = [
+    ("um gato preto dormindo no sofá, estilo aquarela", "a black cat sleeping on a sofa, watercolor style, soft colors"),
+    ("uma menina de vestido vermelho na praia ao pôr do sol",
+     "a young girl in a red dress on the beach at sunset, warm golden light"),
+]
+_EXEMPLOS_CONT = [
+    ("Previous prompt: a black cat sleeping on a sofa, watercolor style, soft colors\n"
+     "New request: agora ele está brincando no jardim",
+     "a black cat playing in a flower garden, watercolor style, soft colors"),
+]
+
+
+def _limpar_prompt(txt):
+    linhas = [l.strip().strip('"').strip() for l in (txt or "").splitlines() if l.strip()]
+    linha = re.sub(r"^(prompt|english|new prompt)\s*:\s*", "", linhas[0], flags=re.I) if linhas else ""
+    return linha[:300]
+
+
+def garantir_ingles(txt):
+    """Se a descrição saiu em português, traduz (o modelo de imagem não entende português)."""
+    if not txt or not _PT.search(txt):
+        return txt
+    msgs = [{"role": "system", "content": "Translate the text to English. Reply with ONLY the English translation."}]
+    for pt, en in _EXEMPLOS_IMG:
+        msgs += [{"role": "user", "content": pt}, {"role": "assistant", "content": en}]
+    msgs.append({"role": "user", "content": txt})
+    return _limpar_prompt(brain.complete(msgs, max_new_tokens=90, temperature=0.1)) or txt
+
+
+def prompt_imagem(pedido, anterior=None):
+    """Transforma o pedido do usuário numa descrição em inglês. anterior = descrição da imagem anterior (V2)."""
+    if anterior:
+        msgs = [{"role": "system", "content": "You write English prompts for an image generator. Keep the SAME main "
+                                              "character or subject (same appearance, clothes, colors) and the same art "
+                                              "style as the previous prompt, and change only what the new request asks "
+                                              "(action, pose, place). Max 45 words. Reply with ONLY the English prompt."}]
+        for q, a in _EXEMPLOS_CONT:
+            msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        msgs.append({"role": "user", "content": f"Previous prompt: {anterior}\nNew request: {pedido}"})
+    else:
+        msgs = [{"role": "system", "content": "You write English prompts for an image generator: describe the main subject "
+                                              "(appearance, clothes, colors), the scene and the art style. Max 40 words. "
+                                              "Reply with ONLY the English prompt."}]
+        for q, a in _EXEMPLOS_IMG:
+            msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        msgs.append({"role": "user", "content": pedido})
+    return garantir_ingles(_limpar_prompt(brain.complete(msgs, max_new_tokens=90, temperature=0.2)) or pedido)
+
 # ------------------------------------------------------------------ app
 
 app = FastAPI(title="Xenai")
@@ -277,7 +332,11 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 @app.on_event("startup")
 def _startup():
     init_db()
-    threading.Thread(target=brain.load, daemon=True).start()
+    _videos_interrompidos()
+    def carregar_tudo():
+        brain.load()
+        imagens.aquecer()     # o gerador de imagens já fica pronto (a 1ª imagem não demora mais)
+    threading.Thread(target=carregar_tudo, daemon=True).start()
     threading.Thread(target=voz.carregar, daemon=True).start()
 
 
@@ -340,6 +399,10 @@ class ChatIn(BaseModel):
     search: str = "auto"        # "auto", "on", "off"
     image: bool = False         # força geração de imagem
     video: bool = False         # força geração de vídeo
+    video_modelo: str = "v1"    # "v1" (imagens com movimento), "v2" (quadro a quadro) ou "v3" (permanência + efeitos)
+    imagem_modelo: str = "v1"   # "v1" (rápida) ou "v2" (com permanência: mantém personagem e estilo da anterior)
+    video_formato: str = "horizontal"
+    video_segundos: int = 30
 
 
 class RenameIn(BaseModel):
@@ -559,7 +622,7 @@ def upload_publico(up):
             "poster": f"/media/{up['poster']}" if up.get("poster") else None, "chars": len(up["text"] or "")}
 
 
-MEDIA_RE = re.compile(r"^(uploads/|voz/|videos/)?[0-9a-f]{32}p?\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav|mp4|webm|m4v|mov)$")
+MEDIA_RE = re.compile(r"^(uploads/|voz/|videos/|prev/)?[0-9a-f]{32}p?\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav|mp4|webm|m4v|mov)$")
 ARQ_RE = re.compile(r"^arquivos/([0-9a-f]{32})/([\w.\-]{1,80})$")
 
 
@@ -836,9 +899,15 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
 
     quer_video = data.video or (not data.image and data.mode != "code" and bool(RE_VIDEO.search(text)))
     quer_imagem = not quer_video and (data.image or bool(RE_IMAGEM.search(text)))
+    v_modelo = data.video_modelo if data.video_modelo in ("v1", "v2", "v3") else "v1"
+    i_modelo = "v2" if data.imagem_modelo == "v2" else "v1"
+    v_formato = data.video_formato if data.video_formato in VIDEO_FORMATOS else "horizontal"
+    v_segundos = min(VIDEO_DURACOES, key=lambda d: abs(d - (data.video_segundos or 30)))
+    custo_video = video.cenas_para(v_segundos)          # 1 crédito de imagem por cena
     if quer_video:
-        if u["imgs_used"] + CENAS_VIDEO > LIMITE_IMAGENS:
-            raise HTTPException(402, f"Um vídeo usa {CENAS_VIDEO} créditos de imagem e você não tem créditos suficientes.")
+        if u["imgs_used"] + custo_video > LIMITE_IMAGENS:
+            raise HTTPException(402, f"Esse vídeo usa {custo_video} créditos de imagem e você tem "
+                                     f"{max(0, LIMITE_IMAGENS - u['imgs_used'])}. Escolha uma duração menor.")
     elif quer_imagem:
         if u["imgs_used"] >= LIMITE_IMAGENS:
             raise HTTPException(402, f"Você usou todos os seus {LIMITE_IMAGENS} créditos de imagem.")
@@ -864,7 +933,7 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
             con.execute("UPDATE conversations SET title = ? WHERE id = ?",
                         (base[:40] + ("…" if len(base) > 40 else ""), cid))
         if quer_video:
-            con.execute("UPDATE users SET imgs_used = imgs_used + ? WHERE id = ?", (CENAS_VIDEO, u["id"]))
+            con.execute("UPDATE users SET imgs_used = imgs_used + ? WHERE id = ?", (custo_video, u["id"]))
         elif quer_imagem:
             con.execute("UPDATE users SET imgs_used = imgs_used + 1 WHERE id = ?", (u["id"],))
         else:
@@ -896,58 +965,64 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
         if usa_memoria:
             trabalhador.depois_da_resposta(u["id"], cid, text)
 
-    # ---------------- geração de vídeo com áudio
+    # ---------------- geração de vídeo com áudio (fila em segundo plano: continua mesmo se o app fechar)
     def gen_video():
-        yield status("Escrevendo o roteiro do vídeo...")
-        falas, prompts = roteiro_video(text)
-        fila_status = []
-        resultado = {}
-
-        def trabalho():
-            try:
-                resultado["nome"] = video.gerar([{"prompt": p, "fala": f} for p, f in zip(prompts, falas)],
-                                                u["voice"], progresso=fila_status.append)
-            except Exception as e:  # noqa: BLE001
-                resultado["erro"] = e
-
-        t = threading.Thread(target=trabalho, daemon=True)
-        t.start()
-        vistos = 0
-        while t.is_alive():
-            t.join(1.0)
-            while vistos < len(fila_status):
-                yield status(fila_status[vistos])
-                vistos += 1
-        if "nome" in resultado:
-            resp = (f"Pronto! Fiz um vídeo de {len(falas)} cenas com narração e trilha sonora:\n\n"
-                    f"![video](/media/videos/{resultado['nome']})")
-            extra = {"roteiro": falas}
-        else:
-            with db() as con:
-                con.execute("UPDATE users SET imgs_used = MAX(0, imgs_used - ?) WHERE id = ?", (CENAS_VIDEO, u["id"]))
-            resp = f"Desculpe, não consegui criar o vídeo agora ({resultado.get('erro')})."
-            extra = None
-        yield resp
-        salvar_resposta(resp, extra)
+        opcoes = {"modelo": v_modelo, "formato": v_formato, "segundos": v_segundos}
+        with db() as con:
+            mid = con.execute("INSERT INTO messages (conversation_id, role, content, created_at, extra) "
+                              "VALUES (?, 'assistant', ?, ?, ?)",
+                              (cid, "Criando o vídeo...", time.time(), "{}")).lastrowid
+            con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (time.time(), cid))
+        jid = fila_videos.criar(u["id"], cid, mid, text, opcoes, custo_video, u["voice"])
+        with db() as con:
+            con.execute("UPDATE messages SET extra = ? WHERE id = ?",
+                        (json.dumps({"job": jid, "pendente": True, "video": opcoes, "custo": custo_video}), mid))
+        yield status(f"::job::{jid}")     # a interface passa a mostrar o progresso e a prévia das cenas
+        ultimo = None
+        while True:
+            job = fila_videos.jobs[jid]
+            if job["status"] in ("pronto", "erro"):
+                break
+            msg = fila_videos.texto_status(jid)
+            if msg != ultimo:
+                yield status(msg)
+                ultimo = msg
+            time.sleep(1)
+        yield job["resposta"]
+        if job.get("extra"):
+            yield "\u0003" + json.dumps(job["extra"])
 
     # ---------------- geração de imagem
     def gen_imagem():
-        yield status("Entendendo o pedido...")
-        prompt_en = brain.complete([
-            {"role": "system", "content": "Translate the user's request into a short, descriptive English prompt "
-                                          "for an image generator (max 40 words). Reply with ONLY the prompt."},
-            {"role": "user", "content": text}], max_new_tokens=70)
-        prompt_en = prompt_en.strip().strip('"').splitlines()[0][:300] if prompt_en else text
-        yield status("Gerando imagem...")
+        yield status("::gen-image::Entendendo o pedido...")
+        anterior = None
+        if i_modelo == "v2":   # permanência: continua a partir da última imagem V2 desta conversa
+            with db() as con:
+                for r in con.execute("SELECT extra FROM messages WHERE conversation_id = ? AND role = 'assistant' "
+                                     "AND extra LIKE '%img_v2%' ORDER BY id DESC LIMIT 1", (cid,)):
+                    anterior = (json.loads(r["extra"]) or {}).get("img_v2")
+        prompt_en = prompt_imagem(text, anterior["prompt"] if anterior else None)
+        yield status("::gen-image::" + ("Mantendo o mesmo personagem e estilo..." if anterior else "Desenhando a imagem..."))
+        extra_img = {"image_prompt": prompt_en}
         try:
-            nome = imagens.gerar(prompt_en + ", high quality, detailed")
-            resp = f"Aqui está a imagem que você pediu:\n\n![imagem gerada](/media/{nome})"
+            if i_modelo == "v2":
+                seed = anterior["seed"] if anterior else random.randint(0, 2**31 - 1)
+                nome = imagens.gerar_v2(prompt_en + ", high quality, detailed", seed,
+                                        anterior.get("arquivo") if anterior else None)
+                extra_img["img_v2"] = {"seed": seed, "arquivo": nome, "prompt": prompt_en}
+                resp = (f"Aqui está, com o mesmo personagem e estilo da anterior:\n\n![imagem gerada](/media/{nome})"
+                        if anterior else
+                        "Aqui está a imagem (V2, com permanência: as próximas imagens desta conversa mantêm o mesmo "
+                        f"personagem e estilo):\n\n![imagem gerada](/media/{nome})")
+            else:
+                nome = imagens.gerar(prompt_en + ", high quality, detailed")
+                resp = f"Aqui está a imagem que você pediu:\n\n![imagem gerada](/media/{nome})"
         except Exception as e:  # noqa: BLE001
             with db() as con:
                 con.execute("UPDATE users SET imgs_used = MAX(0, imgs_used - 1) WHERE id = ?", (u["id"],))
             resp = f"Desculpe, não consegui gerar a imagem agora ({e})."
         yield resp
-        salvar_resposta(resp, {"image_prompt": prompt_en})
+        salvar_resposta(resp, extra_img)
 
     # ---------------- chat normal / Xena Code
     def gen_texto():
@@ -1027,33 +1102,152 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
     return StreamingResponse(gen, media_type="text/plain; charset=utf-8",
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
 
-def roteiro_video(pedido):
-    """A Xenai escreve a narração (português) e as descrições visuais (inglês) de cada cena."""
-    out = brain.complete([
-        {"role": "system", "content": f"Você é roteirista de vídeos curtos. Escreva a narração de um vídeo de "
-                                      f"{CENAS_VIDEO} cenas sobre o pedido do usuário. Responda EXATAMENTE com "
-                                      f"{CENAS_VIDEO} linhas numeradas (1. 2. 3. 4.), cada uma com UMA frase curta "
-                                      "(no máximo 16 palavras) em português narrando o que aparece na cena, "
-                                      "contando uma pequena história. Sem títulos e sem mais nada."},
-        {"role": "user", "content": pedido}], max_new_tokens=220, temperature=0.7)
-    falas = [re.sub(r"^\s*\d+\s*[.)\-:]\s*", "", l).strip(" *\"") for l in out.splitlines()
-             if re.match(r"^\s*\d+\s*[.)\-:]", l)]
-    falas = [remover_dados_pessoais(f) for f in falas if len(f) > 3][:CENAS_VIDEO]
+def roteiro_video(pedido, n, modelo="v1"):
+    """A Xenai escreve a narração (português) e as descrições visuais (inglês) de n cenas."""
+    falas = []
+    while len(falas) < n:
+        lote = min(8, n - len(falas))
+        contexto = ""
+        if falas:
+            contexto = ("\nA história até agora (continue a partir daqui, sem repetir):\n"
+                        + "\n".join(f"- {f}" for f in falas[-6:]))
+        out = brain.complete([
+            {"role": "system", "content": f"Você é roteirista de vídeos. Escreva a narração das próximas {lote} cenas de "
+                                          f"um vídeo de {n} cenas sobre o pedido do usuário. Responda EXATAMENTE com "
+                                          f"{lote} linhas numeradas, cada uma com UMA frase (de 8 a 16 palavras) em "
+                                          "português narrando o que aparece na cena, contando uma história com começo, "
+                                          "meio e fim. Sem títulos e sem mais nada." + contexto},
+            {"role": "user", "content": pedido}], max_new_tokens=60 * lote, temperature=0.75)
+        novas = [re.sub(r"^\s*\d+\s*[.)\-:]\s*", "", l).strip(" *\"") for l in out.splitlines()
+                 if re.match(r"^\s*\d+\s*[.)\-:]", l)]
+        novas = [remover_dados_pessoais(f) for f in novas if len(f) > 3][:lote]
+        if not novas:
+            novas = [x.strip() for x in re.split(r"(?<=[.!?])\s+", out) if len(x.strip()) > 3][:lote]
+        if not novas:
+            break
+        falas += novas
     if len(falas) < 2:
-        falas = [s.strip() for s in re.split(r"(?<=[.!?])\s+", out) if len(s.strip()) > 3][:CENAS_VIDEO] or [pedido]
-    estilo = brain.complete([
-        {"role": "system", "content": "Translate the main subject and visual style of the user's video request into "
-                                      "a short English phrase (max 12 words). Reply with ONLY the phrase."},
-        {"role": "user", "content": pedido}], max_new_tokens=30).strip().strip('"').splitlines()
-    estilo = estilo[0][:120] if estilo else ""
+        falas = (falas or [pedido]) * 2
+    falas = falas[:n]
+    if modelo == "v3":   # permanência: o mesmo personagem (aparência, roupa, cores) e estilo em todas as cenas
+        instr = ("Describe, in English, the main character of this video (species or kind, appearance, clothes, colors) "
+                 "and one art style, in a single short phrase (max 22 words). Reply with ONLY the phrase.")
+    else:
+        instr = ("Translate the main subject and visual style of the user's video request into "
+                 "a short English phrase (max 12 words). Reply with ONLY the phrase.")
+    estilo = brain.complete([{"role": "system", "content": instr}, {"role": "user", "content": pedido}],
+                            max_new_tokens=50).strip().strip('"').splitlines()
+    estilo = garantir_ingles(estilo[0][:160]) if estilo else ""
     prompts = []
     for f in falas:
         p = brain.complete([
             {"role": "system", "content": "Turn this Portuguese narration line into a short, concrete English description "
                                           "of the image to show (max 22 words). Reply with ONLY the description."},
             {"role": "user", "content": f}], max_new_tokens=50).strip().strip('"').splitlines()
-        prompts.append(((p[0][:220] if p else f) + (f", {estilo}" if estilo else "")))
+        cena = garantir_ingles(p[0][:220] if p else f)
+        if modelo == "v3" and estilo:
+            prompts.append(f"{estilo}, {cena}")     # o personagem vem primeiro: a IA dá mais peso ao começo
+        else:
+            prompts.append(cena + (f", {estilo}" if estilo else ""))
     return falas, prompts
+
+
+class FilaVideos:
+    """Produz os vídeos um de cada vez, em segundo plano. O resultado fica salvo na conversa."""
+
+    def __init__(self):
+        self.jobs = {}
+        self.ordem = []
+        self.fila = queue.Queue()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def criar(self, uid, cid, mid, pedido, opcoes, custo, voz_id):
+        jid = uuid.uuid4().hex[:16]
+        self.jobs[jid] = {"uid": uid, "cid": cid, "mid": mid, "pedido": pedido, "opcoes": opcoes, "custo": custo,
+                          "voz": voz_id, "status": "fila", "msg": "", "inicio": None,
+                          "estimativa": video.estimar_segundos(opcoes["segundos"], opcoes["modelo"])}
+        self.ordem.append(jid)
+        self.fila.put(jid)
+        return jid
+
+    def posicao(self, jid):
+        espera = [j for j in self.ordem if self.jobs[j]["status"] in ("fila", "rodando")]
+        return espera.index(jid) if jid in espera else 0
+
+    def texto_status(self, jid):
+        job = self.jobs[jid]
+        if job["status"] == "fila":
+            p = self.posicao(jid)
+            return f"Na fila: {p} vídeo{'s' if p > 1 else ''} na sua frente..." if p else "Começando..."
+        resta = ""
+        if job["inicio"]:
+            gasto, f = time.time() - job["inicio"], job.get("frac", 0.0)
+            r = gasto * (1 - f) / f if f > 0.12 else max(job["estimativa"] - gasto, 45)   # usa o progresso real
+            resta = f" (faltam ~{max(1, round(r / 60))} min)" if r > 60 else " (quase pronto)"
+        return (job["msg"] or "Preparando...") + resta
+
+    def publico(self, jid):
+        job = self.jobs[jid]
+        return {"status": job["status"], "msg": self.texto_status(jid) if job["status"] in ("fila", "rodando") else "",
+                "resposta": job.get("resposta"), "progresso": round(job.get("frac", 0.0), 3),
+                "previa": job.get("previa")}
+
+    def _loop(self):
+        while True:
+            jid = self.fila.get()
+            job = self.jobs[jid]
+            job["status"], job["inicio"] = "rodando", time.time()
+            op = job["opcoes"]
+            try:
+                video.limpar_previas()
+                job.update(msg="Escrevendo o roteiro do vídeo...", frac=0.01)
+                n = video.cenas_para(op["segundos"])
+                falas, prompts = roteiro_video(job["pedido"], n, op["modelo"])
+                nome = video.gerar([{"prompt": p, "fala": f} for p, f in zip(prompts, falas)], job["voz"],
+                                   formato=op["formato"], modelo=op["modelo"], segundos=op["segundos"],
+                                   progresso=lambda m, frac=None, prev=None: job.update(
+                                       msg=m, **({"frac": frac} if frac is not None else {}),
+                                       **({"previa": prev} if prev else {})))
+                desc = {"v2": "animação quadro a quadro (V2)", "v3": "animação com permanência (V3)"}.get(
+                    op["modelo"], "imagens com movimento (V1)")
+                sons = "narração, trilha e efeitos sonoros" if op["modelo"] == "v3" else "narração e trilha sonora"
+                resp = (f"Pronto! Seu vídeo {op['formato']} de {len(falas)} cenas, em {desc}, com {sons}:\n\n![video](/media/videos/{nome})")
+                extra = {"roteiro": falas, "video": op}
+            except Exception as e:  # noqa: BLE001
+                print("[video]", repr(e))
+                with db() as con:
+                    con.execute("UPDATE users SET imgs_used = MAX(0, imgs_used - ?) WHERE id = ?", (job["custo"], job["uid"]))
+                resp = f"Desculpe, não consegui criar o vídeo agora ({str(e)[:200]}). Seus créditos foram devolvidos."
+                extra = None
+            with db() as con:
+                con.execute("UPDATE messages SET content = ?, extra = ? WHERE id = ?",
+                            (resp, json.dumps(extra) if extra else None, job["mid"]))
+                con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (time.time(), job["cid"]))
+            job.update(status="pronto" if extra else "erro", resposta=resp, extra=extra)
+
+
+fila_videos = FilaVideos()
+
+
+@app.get("/api/jobs/{jid}")
+def ver_job(jid: str, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    job = fila_videos.jobs.get(jid)
+    if not job or job["uid"] != u["id"]:
+        return {"status": "perdido", "msg": "", "resposta": None}
+    return fila_videos.publico(jid)
+
+
+def _videos_interrompidos():
+    """Vídeos que estavam sendo feitos quando o servidor reiniciou: avisa e devolve os créditos."""
+    with db() as con:
+        for r in con.execute("SELECT m.id, m.extra, c.user_id FROM messages m JOIN conversations c "
+                             "ON c.id = m.conversation_id WHERE m.extra LIKE '%\"pendente\": true%'").fetchall():
+            ex = json.loads(r["extra"] or "{}")
+            con.execute("UPDATE users SET imgs_used = MAX(0, imgs_used - ?) WHERE id = ?", (ex.get("custo", 0), r["user_id"]))
+            con.execute("UPDATE messages SET content = ?, extra = NULL WHERE id = ?",
+                        ("O vídeo não terminou porque o servidor da Xenai reiniciou. Seus créditos foram devolvidos; "
+                         "é só pedir de novo.", r["id"]))
 
 
 # ---------- memória (o que a Xenai lembra de você)

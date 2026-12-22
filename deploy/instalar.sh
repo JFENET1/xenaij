@@ -32,6 +32,8 @@ if command -v nvidia-smi >/dev/null 2>&1; then
 else
   pip install torch --index-url https://download.pytorch.org/whl/cpu
 fi
+# llama.cpp sem AMX: evita conflito com o PyTorch (que usa AMX nas imagens) no mesmo processo
+CMAKE_ARGS="-DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF" pip install --no-cache-dir llama-cpp-python
 pip install -r web/requirements.txt
 
 echo "==> Montando o modelo da Xenai (baixa ~1 GB do Hugging Face)"
@@ -63,6 +65,8 @@ python - <<'PY'
 from huggingface_hub import snapshot_download
 snapshot_download("stabilityai/sd-turbo", local_dir="imagem/sd-turbo",
                   allow_patterns=["*.json", "*.txt", "*fp16.safetensors"])
+snapshot_download("madebyollin/taesd", local_dir="imagem/taesd",
+                  allow_patterns=["*.json", "diffusion_pytorch_model.safetensors"])
 PY
 
 echo "==> Baixando os modelos de voz do CallHere (Whisper + voz Piper de reserva, ~520 MB)"
@@ -85,6 +89,7 @@ WorkingDirectory=$DIR/web
 Environment=XENAI_MODEL=$DIR/qwen/xenai-chat
 Environment=XENAI_DB=$DIR/web/xenai.db
 Environment=XENAI_IMG_MODEL=$DIR/imagem/sd-turbo
+Environment=ONEDNN_MAX_CPU_ISA=AVX512_CORE_BF16
 Environment=XENAI_GGUF=$DIR/qwen/gguf/xenai-q8_0.gguf
 Environment=XENAI_VISAO=$DIR/visao/blip-base
 ExecStart=$DIR/venv/bin/uvicorn app:app --host 127.0.0.1 --port $PORT

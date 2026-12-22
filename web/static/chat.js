@@ -8,6 +8,9 @@ let busy = false;
 let pending = [];               // anexos prontos para enviar
 let imageMode = false;
 let videoMode = false;
+let imgModelo = localStorage.getItem("xenai-img-modelo") === "v2" ? "v2" : "v1";
+let videoOpts = Object.assign({ modelo: "v1", formato: "horizontal", segundos: 30 },
+  JSON.parse(localStorage.getItem("xenai-video") || "{}"));
 let searchOn = false;
 
 const SUGGESTIONS = {
@@ -167,6 +170,7 @@ function addMessage(role, text, extra = {}, idx = null) {
   } else {
     el.innerHTML = `<img class="logo sm" src="/static/logo.svg" alt=""><div class="content"></div>`;
     el.querySelector(".content").innerHTML = text ? renderMarkdown(stripSiteLine(text)) + renderExtra(extra) : "";
+    if (extra && extra.pendente && extra.job) acompanharVideo(el, extra.job, extra.video);
   }
   thread().appendChild(el);
   setIdx(el, idx);
@@ -207,10 +211,12 @@ function setMode(mode) {
 function updateTools() {
   $("t-image").classList.toggle("on", imageMode);
   $("t-video").classList.toggle("on", videoMode);
+  renderVideoOpts();
+  renderImgOpts();
   $("t-search").classList.toggle("on", searchOn);
   if (currentMode !== "code") {
     $("input").placeholder = imageMode ? "Descreva a imagem que você quer gerar"
-      : videoMode ? "Descreva o vídeo (ex.: a história de um robô que aprende a pintar)"
+      : videoMode ? "Descreva o vídeo que você quer"
       : pending.some((a) => a.kind === "conversa") ? "Diga o que fazer com isso, ou só envie para ela continuar"
       : "Pergunte para a Xenai";
   }
@@ -329,6 +335,7 @@ async function send() {
   busy = true;
   document.body.classList.add("thinking");
   const attachments = ready.slice();
+  const pediuVideo = videoMode || /\b(v[íi]deo|clipe|anima[çc][ãa]o)\b/i.test(text);
   pending = []; renderPending();
   $("input").value = "";
   autoGrow(); updateSend();
@@ -342,14 +349,26 @@ async function send() {
     addMessage("user", text, { attachments }, base);
     const el = addMessage("assistant", "");
     const content = el.querySelector(".content");
-    const setStatus = (s) => { content.innerHTML = `<div class="status"><div class="spinner"></div><span class="shine">${esc(s)}</span></div>`; };
-    setStatus("Pensando...");
+    let jobVisto = false;
+    const setStatus = (s) => {
+      if (s.startsWith("::job::")) {   // vídeo: passa a acompanhar o trabalho em segundo plano
+        if (!jobVisto) { jobVisto = true; acompanharVideo(el, s.slice(7), { ...videoOpts }); }
+        return;
+      }
+      if (jobVisto) return;
+      if (s.startsWith("::gen-image::")) { mostrarGenImagem(content, s.slice(13)); return; }
+      content.innerHTML = `<div class="status"><div class="spinner"></div><span class="shine">${esc(s)}</span></div>`;
+    };
+    if (imageMode) mostrarGenImagem(content, "Preparando...");
+    else if (pediuVideo) setGen(content, { tipo: "video", formato: videoOpts.formato, msg: "Preparando o vídeo...", p: 0 });
+    else setStatus("Pensando...");
 
     const r = await api(`/api/conversations/${currentId}/chat`, {
       method: "POST",
       body: JSON.stringify({
         message: text, attachments: attachments.map((a) => a.id), mode: currentMode,
         search: searchOn ? "on" : "auto", image: imageMode, video: videoMode,
+        imagem_modelo: imgModelo, video_modelo: videoOpts.modelo, video_formato: videoOpts.formato, video_segundos: videoOpts.segundos,
       }),
     });
     imageMode = false; videoMode = false; updateTools();
@@ -364,8 +383,10 @@ async function send() {
       const [body] = raw.split("\u0003");
       const statuses = [...body.matchAll(/\u0001([^\u0002]*)\u0002/g)];
       const visible = body.replace(/\u0001[^\u0002]*\u0002?/g, "");
-      if (visible.trim()) {
-        content.innerHTML = renderMarkdown(stripSiteLine(visible)) + `<span class="status" style="display:inline-flex"><span class="spinner"></span></span>`;
+      if (visible.trim() && !jobVisto) {
+        pararGen(content);
+        content.classList.add("writing");
+        content.innerHTML = comMagia(renderMarkdown(stripSiteLine(visible)));
       } else if (statuses.length) {
         setStatus(statuses[statuses.length - 1][1]);
       }
@@ -375,12 +396,18 @@ async function send() {
     const visible = body.replace(/\u0001[^\u0002]*\u0002?/g, "");
     let extra = {};
     try { extra = extraJson ? JSON.parse(extraJson) : {}; } catch { /* ignora */ }
+    pararGen(content);
+    content.classList.remove("writing");
     content.innerHTML = renderMarkdown(stripSiteLine(visible || "(sem resposta)")) + renderExtra(extra);
+    content.querySelectorAll("img.gen, video.gen-video").forEach((m) => m.classList.add("reveal"));
     setIdx(el, base + 1);
     scrollDown();
     loadConversations();
   } catch (err) {
-    if (err.message !== "unauthorized") addMessage("assistant", "Aviso: " + err.message);
+    if (err.message === "unauthorized") return;
+    // a conexão caiu durante um vídeo: ele continua sendo feito no servidor e aparece na conversa
+    if (pediuVideo && currentId && !/crédito/i.test(err.message)) { busy = false; openConversation(currentId); }
+    else addMessage("assistant", "Aviso: " + err.message);
   } finally {
     busy = false;
     document.body.classList.remove("thinking");
@@ -649,7 +676,7 @@ function paginaPython(code) {
   const js = JSON.stringify(code).replace(/</g, "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#0f0f10;color:#e8e8e8}
-#st{padding:10px 14px;color:#facc15;border-bottom:1px solid #26262a;font-family:system-ui,sans-serif}
+#st{padding:10px 14px;color:#c58af9;border-bottom:1px solid #26262a;font-family:system-ui,sans-serif}
 pre{margin:0;padding:14px;white-space:pre-wrap;word-break:break-word}.e{color:#f87171}img{max-width:100%;background:#fff;display:block;margin:10px 14px}</style></head>
 <body><div id="st">Carregando o Python (a primeira vez demora alguns segundos)...</div><pre id="out"></pre><div id="plots"></div>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"><\/script>
@@ -749,3 +776,126 @@ window.xenaiShareFim = async () => {
   if (files.length) await uploadFiles(files);
   updateSend();
 };
+
+
+// ---------- gerador de vídeo: V1 / V2, formato e duração ----------
+const VIDEO_INFO = {
+  v1: "imagens com movimento",
+  v2: "animação quadro a quadro",
+  v3: "permanência + efeitos sonoros",
+};
+const PROXIMO_V = { v1: "v2", v2: "v3", v3: "v1" };
+function renderImgOpts() {
+  const mostrar = imageMode && currentMode !== "code";
+  $("img-opts").classList.toggle("hidden", !mostrar);
+  if (!mostrar) return;
+  $("io-v").textContent = imgModelo.toUpperCase();
+  $("io-vdesc").textContent = imgModelo === "v2" ? "com permanência" : "rápida";
+  $("io-model").classList.toggle("v2", imgModelo === "v2");
+  $("io-info").textContent = imgModelo === "v2"
+    ? "V2: mantém o mesmo personagem, cores e estilo nas próximas imagens desta conversa, com mais detalhes (~15 s)."
+    : "V1: imagem nova e rápida a cada pedido (~8 s).";
+}
+$("io-model").onclick = () => { imgModelo = imgModelo === "v1" ? "v2" : "v1"; localStorage.setItem("xenai-img-modelo", imgModelo); renderImgOpts(); };
+function cenasPara(seg) { return Math.max(2, Math.min(45, Math.round(seg / 7))); }
+function estimarMin(seg, modelo) {
+  const n = cenasPara(seg);
+  const q = Math.min(20, Math.ceil(Math.max(7, seg / n) * 2.5));
+  const s = modelo === "v3" ? n * (8 + q * 4.5 + 6) + 40
+    : modelo === "v2" ? n * (7 + 7 * 3.5 + 4) + 25 : n * 9 + seg * 0.25 + 25;
+  return Math.max(1, Math.round(s / 60));
+}
+function renderVideoOpts() {
+  const box = $("video-opts");
+  const mostrar = videoMode && currentMode !== "code";
+  box.classList.toggle("hidden", !mostrar);
+  if (!mostrar) return;
+  $("vo-v").textContent = videoOpts.modelo.toUpperCase();
+  $("vo-vdesc").textContent = VIDEO_INFO[videoOpts.modelo];
+  $("vo-model").classList.toggle("v2", videoOpts.modelo === "v2");
+  $("vo-model").classList.toggle("v3", videoOpts.modelo === "v3");
+  document.querySelectorAll("#vo-format button").forEach((b) => b.classList.toggle("on", b.dataset.f === videoOpts.formato));
+  $("vo-dur").value = String(videoOpts.segundos);
+  const n = cenasPara(videoOpts.segundos);
+  $("vo-info").textContent = ({
+      v1: "V1: uma imagem por cena com movimento de câmera (mais rápido). ",
+      v2: "V2: a IA desenha e anima cada quadro da cena (mais fluido). ",
+      v3: "V3: mesmo personagem e estilo do começo ao fim, 2,5x mais quadros desenhados, 30 quadros por segundo e efeitos sonoros. ",
+    })[videoOpts.modelo]
+    + `Fica pronto em ~${estimarMin(videoOpts.segundos, videoOpts.modelo)} min · usa ${n} créditos de imagem · com narração${videoOpts.modelo === "v3" ? ", trilha e efeitos sonoros" : " e trilha"}.`;
+}
+function salvarVideoOpts() { localStorage.setItem("xenai-video", JSON.stringify(videoOpts)); renderVideoOpts(); }
+$("vo-model").onclick = () => { videoOpts.modelo = PROXIMO_V[videoOpts.modelo] || "v1"; salvarVideoOpts(); };
+$("vo-format").onclick = (e) => { const b = e.target.closest("[data-f]"); if (b) { videoOpts.formato = b.dataset.f; salvarVideoOpts(); } };
+$("vo-dur").onchange = (e) => { videoOpts.segundos = +e.target.value; salvarVideoOpts(); };
+
+// ---------- caixa "criando": quadrado roxo e preto que vai tirando o desfoque ----------
+const ESTRELA = '<svg viewBox="0 0 24 24"><defs><linearGradient id="gmg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8ab4f8"/><stop offset=".5" stop-color="#c58af9"/><stop offset="1" stop-color="#f0b3ff"/></linearGradient></defs><path fill="url(#gmg)" d="M12 1.5c.6 5.2 4.3 8.9 10.5 10.5-6.2 1.6-9.9 5.3-10.5 10.5-.6-5.2-4.3-8.9-10.5-10.5C7.7 10.4 11.4 6.7 12 1.5z"/></svg>';
+const MAGIA = `<span class="magic">${ESTRELA}<i></i><i></i><i></i><i></i></span>`;
+function comMagia(html) {   // a estrela mágica fica grudada no fim do texto que está sendo escrito
+  const m = html.match(/<\/(p|li)>(<\/(ul|ol)>)?\s*$/);
+  return m ? html.slice(0, m.index) + MAGIA + html.slice(m.index) : html + MAGIA;
+}
+function setGen(content, { tipo, formato, msg, p, previa, hint }) {
+  let box = content.querySelector(".gen-box");
+  if (!box) {
+    content.classList.remove("writing");
+    content.innerHTML = `<div class="gen-box ${formato || "quadrado"}"><div class="mesh"></div><img class="prev hidden" alt="">
+      <div class="hint"></div><div class="lbl">${ESTRELA}<span></span><b></b></div><div class="bar"></div></div>`;
+    box = content.querySelector(".gen-box");
+    box.dataset.tipo = tipo;
+  }
+  if (p != null) box.style.setProperty("--p", Math.max(0, Math.min(1, p)).toFixed(3));
+  if (msg != null) box.querySelector(".lbl span").textContent = msg;
+  const pc = parseFloat(box.style.getPropertyValue("--p") || 0);
+  box.querySelector(".lbl b").textContent = `${Math.round(pc * 100)}%`;
+  if (hint != null) box.querySelector(".hint").textContent = hint;
+  if (previa) {
+    const img = box.querySelector(".prev");
+    if (img.getAttribute("src") !== previa) { img.src = previa; img.classList.remove("hidden"); }
+  }
+  return box;
+}
+function mostrarGenImagem(content, msg) {
+  setGen(content, { tipo: "imagem", formato: "quadrado", msg });
+  if (content._genTimer) return;
+  const t0 = performance.now();
+  content._genTimer = setInterval(() => {   // a imagem leva ~6 s: o desfoque vai saindo nesse ritmo
+    const t = (performance.now() - t0) / 1000;
+    setGen(content, { p: 0.95 * (1 - Math.exp(-t / 4.5)) });
+  }, 120);
+}
+function pararGen(content) { if (content._genTimer) { clearInterval(content._genTimer); content._genTimer = null; } }
+
+// vídeo sendo produzido em segundo plano: mostra o progresso e atualiza quando ficar pronto
+const acompanhando = new Set();
+function acompanharVideo(el, jid, op) {
+  const content = el.querySelector(".content");
+  const fmt = op && op.formato ? op.formato : "horizontal";
+  const desc = op ? `${(op.modelo || "v1").toUpperCase()} · ${fmt} · ${op.segundos >= 60 ? op.segundos / 60 + " min" : op.segundos + " s"}` : "";
+  setGen(content, { tipo: "video", formato: fmt, msg: "Na fila...", p: 0.01,
+    hint: `Criando seu vídeo ${desc}. Pode sair do app: ele aparece aqui quando ficar pronto.` });
+  if (acompanhando.has(jid)) return;
+  acompanhando.add(jid);
+  const cidDoVideo = currentId;
+  const tick = async () => {
+    if (!document.body.contains(el) || !el.querySelector(".gen-box")) { acompanhando.delete(jid); return; }
+    try {
+      const j = await (await api(`/api/jobs/${jid}`)).json();
+      if (j.status === "fila" || j.status === "rodando") {
+        setGen(content, { msg: j.msg, p: Math.max(0.01, j.progresso || 0), previa: j.previa });
+        setTimeout(tick, 2500);
+        return;
+      }
+    } catch { setTimeout(tick, 6000); return; }
+    acompanhando.delete(jid);
+    setGen(content, { msg: "Pronto!", p: 1 });
+    if (currentId === cidDoVideo && !busy) {
+      await openConversation(cidDoVideo);
+      const vs = document.querySelectorAll("#messages video.gen-video");
+      if (vs.length) { vs[vs.length - 1].classList.add("reveal"); vs[vs.length - 1].scrollIntoView({ block: "center" }); }
+    }
+    refreshUser();
+  };
+  setTimeout(tick, 1200);
+}
