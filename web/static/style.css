@@ -661,3 +661,61 @@ html.lite .gen-box::after { animation: none; opacity: .5; }
 @keyframes revelar { from { filter: blur(26px) saturate(1.6); transform: scale(1.04); opacity: .6; } to { filter: none; transform: none; opacity: 1; } }
 .content img.gen, .content video.gen-video { border-radius: 18px; border-color: rgba(197,138,249,.2); }
 .content video.gen-video { width: 100%; max-width: 520px; }
+
+
+/* =====================================================================
+   CELULAR: tudo cabe na tela, áreas seguras (entalhe e barra de gestos), toque rápido
+   ===================================================================== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button, a, label, .tool, .suggestions button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+@supports (height: 100dvh) {
+  .app { height: 100dvh; }
+  .auth-wrap { min-height: 100dvh; }
+  .modal { max-height: 90dvh; }
+}
+.composer-wrap { padding-bottom: max(14px, env(safe-area-inset-bottom)); padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right)); }
+.content p, .content li, .bubble { overflow-wrap: anywhere; }
+.content img, .content video { max-width: 100%; height: auto; }
+.profile > div:not(.avatar) { min-width: 0; flex: 1; }
+.profile .e { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+.composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* tabelas */
+.md-table { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; border-radius: 12px;
+  border: 1px solid var(--glass-border); background: rgba(255,255,255,.03); max-width: 100%; }
+.md-table table { border-collapse: collapse; min-width: 100%; font-size: 14px; }
+.md-table th, .md-table td { padding: 9px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid rgba(255,255,255,.07); }
+.md-table th { background: rgba(161,66,244,.16); font-weight: 600; color: #fff; }
+.md-table tr:last-child td { border-bottom: 0; }
+
+@keyframes subirFolha { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 768px) {
+  .composer-wrap { padding: 0 max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  .disclaimer { font-size: 11px; margin-top: 6px; }
+  /* janelas (configurações, encaminhar, visualizar) viram uma folha que sobe de baixo */
+  .overlay { padding: 0; place-items: end center; }
+  .modal { max-width: none; border-radius: 24px 24px 0 0; max-height: 92vh; padding-bottom: env(safe-area-inset-bottom);
+    animation: subirFolha .28s cubic-bezier(.2,.8,.2,1); }
+  @supports (height: 100dvh) { .modal { max-height: 92dvh; } .modal.wide { height: 92dvh; } }
+  .modal header { position: sticky; top: 0; z-index: 3; background: rgba(20,16,30,.92); -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px); }
+  .modal .body { padding: 14px; gap: 12px; }
+  .card { padding: 14px; }
+  .row .txt small { font-size: 12.5px; line-height: 1.45; }
+  .codebox .code-head button { padding: 6px 8px; }
+  .vo-info { font-size: 11.5px; line-height: 1.4; }
+  .md-table table { font-size: 13px; }
+}
+@media (max-width: 420px) {
+  .codebox .code-head button span { display: none; }   /* só os ícones: cabe tudo */
+  .codebox pre { font-size: 12.5px; }
+  .row > svg.i { display: none; }                      /* mais espaço para o texto das opções */
+  .profile .avatar.lg { width: 48px; height: 48px; font-size: 20px; }
+  .suggestions button small { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .composer .tool { width: 34px; padding: 0; justify-content: center; }
+  .credits span { padding: 4px 8px; font-size: 13px; }
+  .welcome h2 { font-size: 24px; }
+}

@@ -77,6 +77,15 @@ function renderMarkdown(text) {
     for (const b of esc(part).split(/\n{2,}/)) {
       const lines = b.split("\n").filter((l) => l.trim() !== "");
       if (!lines.length) continue;
+      const ehTabela = lines.length >= 2 && lines.every((l) => /^\s*\|.*\|\s*$/.test(l)) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[1]);
+      if (ehTabela) {   // tabela markdown: rola para o lado no celular em vez de estourar a tela
+        const celulas = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => inline(c.trim()));
+        const cab = celulas(lines[0]);
+        const corpo = lines.slice(2).map(celulas);
+        html += `<div class="md-table"><table><thead><tr>${cab.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>`
+          + corpo.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>";
+        continue;
+      }
       if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) {
         html += "<ul>" + lines.map((l) => `<li>${inline(l.replace(/^\s*[-*•]\s+/, ""))}</li>`).join("") + "</ul>";
       } else if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l))) {
