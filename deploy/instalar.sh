@@ -12,7 +12,7 @@ PORT="${XENAI_PORT:-8000}"
 
 echo "==> Instalando pacotes do sistema"
 sudo apt-get update -y
-sudo apt-get install -y git python3 python3-venv python3-pip curl tesseract-ocr tesseract-ocr-por
+sudo apt-get install -y git python3 python3-venv python3-pip curl ffmpeg tesseract-ocr tesseract-ocr-por
 
 echo "==> Baixando o projeto em $DIR"
 if [ -d "$DIR/.git" ]; then
@@ -41,6 +41,14 @@ python - <<'PY'
 from huggingface_hub import snapshot_download
 snapshot_download("stabilityai/sd-turbo", local_dir="imagem/sd-turbo",
                   allow_patterns=["*.json", "*.txt", "*fp16.safetensors"])
+PY
+
+echo "==> Baixando os modelos de voz do CallHere (Whisper + voz Piper de reserva, ~520 MB)"
+python - <<'PY'
+from huggingface_hub import snapshot_download, hf_hub_download
+snapshot_download("Systran/faster-whisper-small", local_dir="voz/whisper-small")
+for f in ["pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx", "pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json"]:
+    hf_hub_download("rhasspy/piper-voices", f, local_dir="voz/piper")
 PY
 
 echo "==> Criando o serviço systemd 'xenai'"

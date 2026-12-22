@@ -28,7 +28,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import Cookie, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Cookie, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -36,6 +36,7 @@ from pydantic import BaseModel
 import arquivos
 import imagens
 import pesquisa
+import voz
 from privacidade import FiltroStream, remover_dados_pessoais
 
 BASE = Path(__file__).parent
@@ -214,6 +215,7 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 def _startup():
     init_db()
     threading.Thread(target=brain.load, daemon=True).start()
+    threading.Thread(target=voz.carregar, daemon=True).start()
 
 
 def current_user(token):
@@ -457,7 +459,7 @@ async def upload(file: UploadFile = File(...), xenai_session: str | None = Cooki
             "url": f"/media/{arquivo_salvo}" if arquivo_salvo else None, "chars": len(texto)}
 
 
-MEDIA_RE = re.compile(r"^(uploads/)?[0-9a-f]{32}\.(png|jpe?g|webp|bmp|gif|tiff?)$")
+MEDIA_RE = re.compile(r"^(uploads/|voz/)?[0-9a-f]{32}\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav)$")
 
 
 @app.get("/media/{nome:path}")
@@ -718,6 +720,99 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
 
     gen = gen_imagem() if quer_imagem else gen_texto()
     return StreamingResponse(gen, media_type="text/plain; charset=utf-8",
+                             headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
+
+# ---------- CallHere (chamada de voz)
+
+SYSTEM_VOZ = ("\n\nVocê está numa CHAMADA DE VOZ (modo CallHere): sua resposta será lida em voz alta. "
+              "Responda como numa conversa falada: curta (de 1 a 3 frases), natural e calorosa, sem listas, "
+              "sem tópicos, sem markdown, sem emojis e sem links.")
+
+
+@app.post("/api/call")
+async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
+               xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    if u["msgs_used"] >= LIMITE_MENSAGENS:
+        raise HTTPException(402, f"Você usou todas as suas {LIMITE_MENSAGENS} mensagens.")
+    dados = await audio.read()
+    if len(dados) > 10 * 1024 * 1024:
+        raise HTTPException(413, "Áudio muito longo.")
+
+    def gen():
+        ev = lambda **k: json.dumps(k, ensure_ascii=False) + "\n"  # noqa: E731
+        voz.limpar_antigos()
+        yield ev(type="estado", estado="transcrevendo")
+        try:
+            texto = voz.transcrever(dados)
+        except Exception as e:  # noqa: BLE001
+            yield ev(type="erro", erro=f"Não consegui ouvir o áudio ({e}).")
+            return
+        texto = re.sub(r"\b(shinai|xinai|chenai|xenaí|zenai|senai|shenai)\b", "Xenai", texto, flags=re.I)
+        if len(re.sub(r"\W", "", texto)) < 2:
+            yield ev(type="vazio")
+            return
+        yield ev(type="voce", texto=remover_dados_pessoais(texto))
+        nonlocal_cid = cid
+        with db() as con:
+            if nonlocal_cid:
+                own_conversation(con, nonlocal_cid, u["id"])
+            else:
+                agora = time.time()
+                nonlocal_cid = con.execute(
+                    "INSERT INTO conversations (user_id, title, updated_at, mode) VALUES (?, ?, ?, 'chat')",
+                    (u["id"], "Chamada CallHere", agora)).lastrowid
+            con.execute("INSERT INTO messages (conversation_id, role, content, created_at, extra) "
+                        "VALUES (?, 'user', ?, ?, ?)", (nonlocal_cid, texto, time.time(), json.dumps({"voz": True})))
+            con.execute("UPDATE users SET msgs_used = msgs_used + 1 WHERE id = ?", (u["id"],))
+            historico = montar_historico(con, nonlocal_cid, limite=10)
+        yield ev(type="conversa", cid=nonlocal_cid)
+        if u["learn"]:
+            aprender(texto)
+
+        system = SYSTEM_CHAT
+        if pesquisa.precisa_pesquisar(texto):
+            yield ev(type="estado", estado="pesquisando")
+            try:
+                ctx, _ = pesquisa.pesquisar(texto[:200])
+            except Exception:  # noqa: BLE001
+                ctx = ""
+            if ctx:
+                system += "\n\nResultados de uma pesquisa feita agora (use-os e não invente):\n" + ctx[:3000]
+        lembrancas = lembrar(texto)
+        if lembrancas:
+            system += ("\n\nInformações aprendidas com usuários (anônimas; use só se úteis):\n- "
+                       + "\n- ".join(lembrancas))
+        system += SYSTEM_VOZ
+        yield ev(type="estado", estado="pensando")
+
+        filtro = FiltroStream()
+
+        def pedacos():
+            for piece in brain.stream([{"role": "system", "content": system}] + historico,
+                                      max_new_tokens=220, temperature=0.6):
+                out = filtro.adicionar(piece)
+                if out:
+                    yield out
+            fim = filtro.finalizar()
+            if fim:
+                yield fim
+
+        try:
+            for frase in voz.frases(pedacos()):
+                nome = voz.falar(frase)
+                if nome:
+                    yield ev(type="fala", texto=frase, audio=f"/media/voz/{nome}")
+        except Exception as e:  # noqa: BLE001
+            yield ev(type="erro", erro=f"Erro ao responder: {e}")
+        resposta = filtro.texto.strip() or "(sem resposta)"
+        with db() as con:
+            con.execute("INSERT INTO messages (conversation_id, role, content, created_at, extra) "
+                        "VALUES (?, 'assistant', ?, ?, ?)", (nonlocal_cid, resposta, time.time(), json.dumps({"voz": True})))
+            con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (time.time(), nonlocal_cid))
+        yield ev(type="fim")
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson",
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
 
 

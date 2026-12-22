@@ -1,6 +1,8 @@
 package com.xenai.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
@@ -9,6 +11,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -26,6 +29,8 @@ import android.widget.ProgressBar;
 public class MainActivity extends Activity {
 
     private static final int PEDIDO_ARQUIVO = 1001;
+    private static final int PEDIDO_MICROFONE = 1002;
+    private PermissionRequest pedidoMicrofone;
     private WebView web;
     private ProgressBar carregando;
     private ValueCallback<Uri[]> callbackArquivo;
@@ -54,7 +59,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
-        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setMediaPlaybackRequiresUserGesture(false);  // a voz da Xenai toca sozinha no CallHere
         s.setUserAgentString(s.getUserAgentString() + " XenaiApp/1.0");
         CookieManager.getInstance().setAcceptCookie(true);
 
@@ -83,6 +88,25 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            // CallHere: o site pede o microfone -> pedimos a permissão do Android e liberamos
+            @Override
+            public void onPermissionRequest(final PermissionRequest req) {
+                boolean querMic = false;
+                for (String r : req.getResources()) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) querMic = true;
+                }
+                if (!querMic || req.getOrigin() == null || !host.equals(req.getOrigin().getHost())) {
+                    req.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    pedidoMicrofone = req;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PEDIDO_MICROFONE);
+                }
+            }
+
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (callbackArquivo != null) callbackArquivo.onReceiveValue(null);
@@ -103,6 +127,18 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(BuildConfig.XENAI_URL);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code != PEDIDO_MICROFONE || pedidoMicrofone == null) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            pedidoMicrofone.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        } else {
+            pedidoMicrofone.deny();
+        }
+        pedidoMicrofone = null;
     }
 
     private void mostrarErro() {

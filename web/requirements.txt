@@ -9,3 +9,7 @@ diffusers>=0.30
 pillow>=10
 pypdf>=4
 python-docx>=1.1
+faster-whisper>=1.0
+edge-tts>=6.1
+piper-tts>=1.2
+numpy

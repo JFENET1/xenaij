@@ -344,3 +344,70 @@ body.thinking .msg.assistant:last-child .logo.sm { animation: glow 1.4s ease-in-
 }
 .credits .lbl { background: none !important; border: 0 !important; padding: 0 !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* =====================================================================
+   CallHere: chamada de voz
+   ===================================================================== */
+.callhere-btn { display: inline-flex; align-items: center; gap: 8px; margin-right: 10px; padding: 8px 14px 8px 12px;
+  border-radius: 999px; border: 1px solid rgba(250,204,21,.45); color: #1a1300; font-weight: 700; font-size: 13.5px;
+  cursor: pointer; position: relative; overflow: hidden; isolation: isolate;
+  background: linear-gradient(135deg, #fde047, var(--accent) 55%, #f59e0b);
+  box-shadow: 0 0 0 0 rgba(250,204,21,.5), 0 6px 22px rgba(250,204,21,.28); animation: callPing 2.8s ease-out infinite; }
+.callhere-btn::after { content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%);
+  background-size: 250% 100%; animation: shimmer 3.2s linear infinite; }
+.callhere-btn:hover { transform: translateY(-1px); box-shadow: 0 0 26px rgba(250,204,21,.6); }
+@keyframes callPing { 0% { box-shadow: 0 0 0 0 rgba(250,204,21,.45), 0 6px 22px rgba(250,204,21,.28); }
+  70%, 100% { box-shadow: 0 0 0 12px rgba(250,204,21,0), 0 6px 22px rgba(250,204,21,.28); } }
+@media (max-width: 768px) { .callhere-btn span { display: none; } .callhere-btn { padding: 8px 10px; margin-right: 6px; } }
+
+.call { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center;
+  justify-content: space-between; padding: 22px 18px 34px; color: #fff;
+  background: radial-gradient(120% 80% at 50% 40%, rgba(30,30,40,.55), rgba(5,5,8,.9));
+  -webkit-backdrop-filter: blur(30px) saturate(160%); backdrop-filter: blur(30px) saturate(160%);
+  animation: pop .35s cubic-bezier(.2,.8,.2,1); --lvl: 0; }
+.call.hidden { display: none; }
+.call-top { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); font-size: 14px; }
+.call-top b { letter-spacing: .3px; }
+.call-top span { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.orb-wrap { flex: 1; display: grid; place-items: center; width: 100%; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.orb { isolation: isolate; --s: calc(1 + var(--lvl) * .45); width: min(56vw, 250px); aspect-ratio: 1; border-radius: 50%; position: relative;
+  transform: scale(var(--s)); transition: transform .08s linear;
+  background: radial-gradient(circle at 35% 30%, #fff8d6 0%, #fde047 22%, #f59e0b 55%, #7c2d12 100%);
+  box-shadow: 0 0 calc(40px + var(--lvl) * 120px) rgba(250,204,21,.55), inset 0 -18px 50px rgba(0,0,0,.35),
+              inset 0 10px 30px rgba(255,255,255,.35); }
+.orb i { position: absolute; inset: -6%; border-radius: 50%; filter: blur(14px); opacity: .55;
+  animation: orbSpin 7s linear infinite; }
+.orb i:nth-child(1) { background: conic-gradient(from 0deg, transparent, var(--g-blue), transparent 40%); }
+.orb i:nth-child(2) { background: conic-gradient(from 120deg, transparent, var(--g-red), transparent 35%); animation-duration: 9s; animation-direction: reverse; }
+.orb i:nth-child(3) { background: conic-gradient(from 240deg, transparent, var(--g-green), transparent 35%); animation-duration: 11s; }
+@keyframes orbSpin { to { transform: rotate(360deg); } }
+/* estados */
+.call[data-fase="ouvindo"] .orb { background: radial-gradient(circle at 35% 30%, #eef4ff 0%, #93c5fd 25%, #4285f4 60%, #1e3a8a 100%);
+  box-shadow: 0 0 calc(30px + var(--lvl) * 140px) rgba(66,133,244,.6), inset 0 -18px 50px rgba(0,0,0,.35), inset 0 10px 30px rgba(255,255,255,.35); }
+.call[data-fase="pensando"] .orb { animation: breathe 1.6s ease-in-out infinite; }
+.call[data-fase="pensando"] .orb i { animation-duration: 1.6s; opacity: 1; }
+.call[data-fase="mudo"] .orb { filter: grayscale(.9) brightness(.6); }
+@keyframes breathe { 50% { transform: scale(1.08); } }
+
+.call-state { font-size: 18px; font-weight: 600; min-height: 26px; text-align: center;
+  background: linear-gradient(90deg, #cbd5e1 0%, #fff 25%, #93c5fd 45%, var(--accent) 60%, #cbd5e1 80%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 2.6s linear infinite; }
+.call-lines { width: min(620px, 100%); max-height: 22vh; overflow-y: auto; margin: 14px 0 22px; display: flex;
+  flex-direction: column; gap: 8px; mask-image: linear-gradient(transparent, #000 30%); -webkit-mask-image: linear-gradient(transparent, #000 30%); }
+.call-lines p { margin: 0; padding: 9px 14px; border-radius: 14px; font-size: 14.5px; line-height: 1.45;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); animation: rise .35s both; }
+.call-lines p.voce { align-self: flex-end; background: rgba(66,133,244,.18); border-color: rgba(66,133,244,.35); }
+.call-lines p.erro { border-color: rgba(234,67,53,.5); color: #fecaca; }
+.call-actions { display: flex; gap: 26px; }
+.call-ctl { width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(255,255,255,.16); cursor: pointer;
+  display: grid; place-items: center; color: #fff; background: rgba(255,255,255,.1);
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); transition: transform .15s, background .2s; }
+.call-ctl .i { width: 26px; height: 26px; }
+.call-ctl:hover { transform: scale(1.07); background: rgba(255,255,255,.18); }
+.call-ctl.on { background: #fff; color: #111; }
+.call-ctl.end { background: #ea4335; border-color: #ea4335; box-shadow: 0 8px 30px rgba(234,67,53,.45); }
+@media (prefers-reduced-motion: reduce) { .orb i, .callhere-btn, .callhere-btn::after { animation: none !important; } }
