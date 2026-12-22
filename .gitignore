@@ -1,0 +1,14 @@
+data/
+__pycache__/
+*.log
+checkpoints/*/best.pt
+checkpoints/*/last.pt
+web/xenai.db
+web/server.log
+qwen/base*/
+qwen/xenai-chat/
+web/media/
+imagem/
+voz/
+visao/
+qwen/gguf/

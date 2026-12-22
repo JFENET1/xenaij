@@ -1,0 +1,135 @@
+/* =====================================================================
+   TEMAS DE ÉPOCA · Natal e Ano Novo (liga sozinho pela data, ver tema.js)
+   ===================================================================== */
+
+/* ---------- cena de fundo (fica atrás de todo o vidro) ---------- */
+.cena-fundo { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.cena-fundo .paisagem { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cena-fundo canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* véu escuro para o texto continuar fácil de ler */
+.cena-fundo .veu { position: absolute; inset: 0;
+  background: radial-gradient(120% 90% at 50% 40%, rgba(0,0,0,.42), rgba(0,0,0,.15) 70%), linear-gradient(rgba(0,0,0,.18), rgba(0,0,0,.05)); }
+html.tema-natal .aurora i, html.tema-anonovo .aurora i { opacity: .16 !important; }
+html.lite.tema-natal .aurora, html.lite.tema-anonovo .aurora { background: transparent !important; }
+html.tema-natal, html.tema-natal body, html.tema-anonovo, html.tema-anonovo body { background: #03050f; }
+
+.estr { animation: brilhar 3.2s ease-in-out infinite; }
+.estr.e1 { animation-delay: .8s; } .estr.e2 { animation-delay: 1.6s; } .estr.e3 { animation-delay: 2.4s; }
+@keyframes brilhar { 50% { opacity: .25; } }
+.pisca { animation: piscar 1.4s steps(1) infinite; } .pisca.p2 { animation-delay: .45s; } .pisca.p3 { animation-delay: .9s; }
+@keyframes piscar { 50% { opacity: .2; } }
+.janela { animation: janela 4s ease-in-out infinite; }
+@keyframes janela { 50% { fill: #fde68a; } }
+
+/* Papai Noel acenando no canto */
+.noel-box { position: absolute; right: max(1vw, 8px); bottom: 150px; width: min(27vh, calc((100vw - 268px - 760px) / 2 - 20px)); max-width: 250px; min-width: 110px;
+  animation: noelBalanca 5s ease-in-out infinite; transform-origin: 50% 100%; opacity: .92;
+  filter: drop-shadow(0 18px 30px rgba(0,0,0,.5)); }
+.noel-box svg { width: 100%; height: auto; display: block; overflow: visible; }
+.noel .aceno { transform-box: view-box; transform-origin: 214px 206px; animation: acenar 1.6s ease-in-out infinite; }
+.noel .presente { transform-box: view-box; transform-origin: 57px 324px; animation: presente 3s ease-in-out infinite; }
+@keyframes acenar { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(14deg); } }
+@keyframes presente { 50% { transform: translateY(-4px) rotate(-3deg); } }
+@keyframes noelBalanca { 50% { transform: translateY(-6px) rotate(-1.5deg); } }
+
+/* trenó passando na frente da lua */
+.voo { position: absolute; top: 15vh; left: 0; width: min(36vw, 430px); animation: voar 26s linear infinite; }
+.voo svg { width: 100%; height: auto; display: block; overflow: visible; }
+.voo::after { content: ""; position: absolute; left: 0; top: 70%; width: 60%; height: 3px; transform: translateX(-90%);
+  background: linear-gradient(90deg, transparent, rgba(253,224,71,.7)); border-radius: 3px; filter: blur(1px); }
+@keyframes voar { 0% { transform: translate(110vw, 4vh) rotate(-4deg); } 100% { transform: translate(-60vw, -3vh) rotate(-4deg); } }
+
+/* no celular o Papai Noel fica menor e mais discreto para não atrapalhar a leitura */
+@media (max-width: 720px) {
+  .noel-box { width: 34vw; opacity: .55; bottom: 92px; }
+  .voo { top: 9vh; width: 62vw; }
+}
+html.lite .noel-box { animation: none; }
+html.lite .voo { animation-duration: 34s; }
+
+/* ---------- faixa "Feliz Natal" / "Feliz Ano Novo" ---------- */
+.tema-faixa { display: inline-flex; align-items: center; gap: 8px; margin: 14px auto 2px; padding: 7px 16px; border-radius: 999px;
+  font-weight: 650; font-size: 14px; letter-spacing: .2px; color: #fff;
+  background: linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,.04));
+  border: 1px solid rgba(255,255,255,.22); -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 8px 26px rgba(0,0,0,.35); }
+.tema-faixa svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.auth-card .tema-faixa { display: flex; width: fit-content; }
+html.tema-natal .tema-faixa { color: #fff; background: linear-gradient(135deg, rgba(214,40,40,.55), rgba(21,128,61,.45)); }
+html.tema-natal .tema-faixa svg { stroke: #fde047; fill: #fde047; }
+html.tema-anonovo .tema-faixa { color: #fff7d1; background: linear-gradient(135deg, rgba(252,211,77,.35), rgba(96,165,250,.18)); border-color: rgba(252,211,77,.45); }
+html.tema-anonovo .tema-faixa svg { stroke: #fcd34d; }
+
+/* =====================================================================
+   NATAL · vermelho, verde e dourado
+   ===================================================================== */
+html.tema-natal {
+  --accent: #ff7b7b; --accent-strong: #e63946; --accent-soft: rgba(230,57,70,.14); --on-accent: #2a0505;
+  --m1: #e63946; --m2: #16a34a; --m3: #fbbf24; --m4: #22c55e;
+  --magic: linear-gradient(90deg, #e63946, #fbbf24 35%, #22c55e 65%, #e63946);
+  --glass-border: rgba(255,255,255,.16);
+}
+html.tema-natal .suggestions button svg.i { color: #fbbf24; }
+html.tema-natal .tool.on { background: rgba(230,57,70,.22); color: #ffb3b3; }
+html.tema-natal .switch input:checked + span { background: #16a34a; }
+html.tema-natal .status .shine, html.tema-natal .status {
+  background: linear-gradient(90deg, #9aa3b5 0%, #fff 18%, #ff8a8a 32%, #fde047 48%, #4ade80 60%, #9aa3b5 75%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; }
+html.tema-natal .welcome .logo.lg { filter: drop-shadow(0 0 30px rgba(230,57,70,.55)) drop-shadow(0 0 60px rgba(251,191,36,.25)); }
+html.tema-natal .side-btn svg.i, html.tema-natal .tool svg.i { transition: color .2s; }
+html.tema-natal .side-btn:hover svg.i, html.tema-natal .tool:hover svg.i { color: #fbbf24; }
+html.tema-natal .t-badge { color: #fff; }
+
+/* ---------- animação ao escrever: floco de neve girando com faíscas coloridas ---------- */
+html.tema-natal .magic svg, html.tema-anonovo .magic svg { display: none; }
+html.tema-natal .magic::before, html.tema-anonovo .magic::before { content: ""; width: 18px; height: 18px; display: block;
+  background: center / contain no-repeat; animation: girarFloco 2.4s linear infinite; }
+html.tema-natal .magic::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e0f2fe' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7'/%3E%3Cpath d='m9 3.5 3 2.5 3-2.5M9 20.5l3-2.5 3 2.5M2.6 10.3l3.8.8-1.4 3.6M21.4 10.3l-3.8.8 1.4 3.6M2.6 13.7 6.4 13 5 9.3M21.4 13.7l-3.8-.7 1.4-3.7'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 0 5px rgba(186,230,253,.95)); }
+@keyframes girarFloco { to { transform: rotate(360deg); } }
+html.tema-natal .magic i { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+html.tema-natal .magic i:nth-of-type(2) { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+html.tema-natal .magic i:nth-of-type(3) { background: #fde047; box-shadow: 0 0 6px #fbbf24; }
+html.tema-natal .magic i:nth-of-type(4) { background: #fff; box-shadow: 0 0 6px #fff; }
+html.tema-natal body.thinking .msg.assistant:last-child > .logo.sm { animation: magiaNatal 2.2s ease-in-out infinite; }
+@keyframes magiaNatal { 50% { filter: drop-shadow(0 0 12px rgba(239,68,68,1)) drop-shadow(0 0 22px rgba(34,197,94,.7)); transform: rotate(-8deg) scale(1.08); } }
+html.tema-natal .gen-box .bar i, html.tema-natal .gen-box .bar span { box-shadow: 0 0 12px rgba(230,57,70,.9); }
+
+/* =====================================================================
+   ANO NOVO · dourado, prata e noite
+   ===================================================================== */
+html.tema-anonovo {
+  --accent: #fcd34d; --accent-strong: #f59e0b; --accent-soft: rgba(252,211,77,.14); --on-accent: #2a1a00;
+  --m1: #fcd34d; --m2: #e5e7eb; --m3: #f59e0b; --m4: #60a5fa;
+  --magic: linear-gradient(90deg, #f59e0b, #fff7d1 35%, #fcd34d 60%, #f59e0b);
+  --glass-border: rgba(252,211,77,.18);
+}
+html.tema-anonovo .suggestions button svg.i { color: #fcd34d; }
+html.tema-anonovo .tool.on { background: rgba(252,211,77,.18); color: #fde68a; }
+html.tema-anonovo .switch input:checked + span { background: #f59e0b; }
+html.tema-anonovo .status .shine, html.tema-anonovo .status {
+  background: linear-gradient(90deg, #9aa3b5 0%, #fff 18%, #fde68a 34%, #f59e0b 48%, #93c5fd 60%, #9aa3b5 75%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; }
+html.tema-anonovo .welcome .logo.lg { filter: drop-shadow(0 0 30px rgba(252,211,77,.55)) drop-shadow(0 0 60px rgba(96,165,250,.25)); }
+html.tema-anonovo .side-btn:hover svg.i, html.tema-anonovo .tool:hover svg.i { color: #fcd34d; }
+html.tema-anonovo .t-badge { color: #2a1a00; }
+/* ao escrever: fogo de artifício estourando */
+html.tema-anonovo .magic::before { animation: estourar 1.4s ease-out infinite;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fcd34d' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8'/%3E%3Ccircle cx='12' cy='12' r='1.6' fill='%23fff'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 0 6px rgba(252,211,77,.95)); }
+@keyframes estourar { 0% { transform: scale(.4) rotate(0); opacity: .4; } 60% { transform: scale(1.15) rotate(30deg); opacity: 1; } 100% { transform: scale(1.25) rotate(45deg); opacity: .2; } }
+html.tema-anonovo .magic i { background: #fcd34d; box-shadow: 0 0 6px #f59e0b; }
+html.tema-anonovo .magic i:nth-of-type(2) { background: #fff; box-shadow: 0 0 6px #fff; }
+html.tema-anonovo .magic i:nth-of-type(3) { background: #93c5fd; box-shadow: 0 0 6px #60a5fa; }
+html.tema-anonovo .magic i:nth-of-type(4) { background: #f9a8d4; box-shadow: 0 0 6px #f472b6; }
+html.tema-anonovo body.thinking .msg.assistant:last-child > .logo.sm { animation: magiaAno 2.2s ease-in-out infinite; }
+@keyframes magiaAno { 50% { filter: drop-shadow(0 0 12px rgba(252,211,77,1)) drop-shadow(0 0 22px rgba(96,165,250,.7)); transform: scale(1.1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .voo, .noel-box, .noel .aceno, .noel .presente, .estr, .pisca { animation: none !important; }
+}
+
+/* caixa de texto legível em cima da neve; Papai Noel some de vez se a tela for estreita demais */
+html.tema-natal .composer textarea::placeholder, html.tema-anonovo .composer textarea::placeholder { color: #aab3c8; }
+@media (min-width: 721px) and (max-width: 1180px) { .noel-box { display: none; } }

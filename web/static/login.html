@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Xenai: Entrar</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#212121">
+<script>
+/* modo leve: liga sozinho em celular/app/aparelho fraco; pode ser trocado nas Configurações */
+(function () {
+  var pref = localStorage.getItem("xenai-fx");
+  var fraco = matchMedia("(pointer: coarse)").matches || innerWidth < 820 || / wv\)/.test(navigator.userAgent)
+    || (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency || 8) <= 4;
+  if (pref === "leve" || (pref !== "completo" && fraco)) document.documentElement.classList.add("lite");
+})();
+</script>
+<link rel="stylesheet" href="/static/style.css?v=1222r">
+<link rel="stylesheet" href="/static/tema.css?v=1222r">
+<link rel="stylesheet" href="/static/chatgpt.css?v=1222r">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <img class="logo lg" src="/static/logo.svg" alt="Xenai" style="margin:0 auto">
+    <h1 id="heading">Bem-vindo de volta</h1>
+    <p class="sub" id="subheading">Entre na sua conta para conversar com a Xenai</p>
+
+    <div class="tabs">
+      <button type="button" id="tab-login" class="active">Entrar</button>
+      <button type="button" id="tab-register">Cadastrar</button>
+    </div>
+
+    <form id="form" novalidate>
+      <div class="field" id="name-field" hidden>
+        <label for="name">Nome</label>
+        <input id="name" autocomplete="name" placeholder="Seu nome">
+      </div>
+      <div class="field">
+        <label for="email">E-mail</label>
+        <input id="email" type="email" autocomplete="email" placeholder="voce@exemplo.com" required>
+      </div>
+      <div class="field">
+        <label for="password">Senha</label>
+        <input id="password" type="password" autocomplete="current-password" placeholder="Sua senha" required>
+      </div>
+      <button class="btn-primary" id="submit" type="submit">Entrar</button>
+      <div class="error" id="error"></div>
+    </form>
+    <div class="foot">Xenai · assistente de IA em português</div>
+  </div>
+</div>
+<script>
+let mode = "login";
+const $ = id => document.getElementById(id);
+function setMode(m) {
+  mode = m;
+  const reg = m === "register";
+  $("tab-login").classList.toggle("active", !reg);
+  $("tab-register").classList.toggle("active", reg);
+  $("name-field").hidden = !reg;
+  $("heading").textContent = reg ? "Crie sua conta" : "Bem-vindo de volta";
+  $("subheading").textContent = reg ? "Cadastre-se para começar a usar a Xenai" : "Entre na sua conta para conversar com a Xenai";
+  $("submit").textContent = reg ? "Criar conta" : "Entrar";
+  $("password").autocomplete = reg ? "new-password" : "current-password";
+  $("password").placeholder = reg ? "Mínimo de 6 caracteres" : "Sua senha";
+  $("error").textContent = "";
+}
+$("tab-login").onclick = () => setMode("login");
+$("tab-register").onclick = () => setMode("register");
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("error").textContent = "";
+  const body = { email: $("email").value, password: $("password").value };
+  if (mode === "register") body.name = $("name").value;
+  $("submit").disabled = true;
+  try {
+    const r = await fetch(mode === "register" ? "/api/register" : "/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Verifique os dados preenchidos.");
+    location.href = "/";
+  } catch (err) {
+    $("error").textContent = typeof err.message === "string" ? err.message : "Verifique os dados.";
+  } finally {
+    $("submit").disabled = false;
+  }
+};
+</script>
+<script id="xenai-light">
+(() => {
+  const au = document.querySelector(".aurora");
+  let pend = null;
+  addEventListener("pointermove", (e) => {
+    if (document.documentElement.classList.contains("lite") || e.pointerType === "touch") return;
+    const first = !pend;
+    pend = e;
+    if (first) requestAnimationFrame(() => {
+      au.style.setProperty("--mx", pend.clientX + "px");
+      au.style.setProperty("--my", pend.clientY + "px");
+      const card = pend.target.closest && pend.target.closest(".suggestions button");
+      if (card) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--lx", `${pend.clientX - r.left}px`);
+        card.style.setProperty("--ly", `${pend.clientY - r.top}px`);
+      }
+      pend = null;
+    });
+  }, { passive: true });
+})();
+</script>
+<script src="/static/tema.js?v=1222r"></script>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});</script>
+</body>
+</html>
