@@ -1610,7 +1610,9 @@ async def call_rosto(genero: str = Form("mulher"), novo: bool = Form(False),
     u = require_user(xenai_session)
     try:
         import asyncio
-        return await asyncio.to_thread(rosto.obter, u["id"], genero, novo)
+        r = await asyncio.to_thread(rosto.obter, u["id"], genero, novo)
+        rosto.preparar_outro(u["id"], genero)
+        return r
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, f"Não consegui criar o rosto agora ({e}). Tente de novo.")
 

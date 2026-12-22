@@ -14,7 +14,7 @@
   let fase = "parado";           // ouvindo | enviando | pensando | falando | mudo | parado
   let muted = false, cid = null, turno = 0;
   let recorder = null, falando = false, inicioFala = 0, ultimaVoz = 0, ruido = 0.01;
-  let fila = [], tocando = null, respostaAcabou = true, ultimoLvl = 0, boca = 0, ultimaBoca = 0;
+  let fila = [], tocando = null, respostaAcabou = true, ultimoLvl = 0, boca = 0, ultimaBoca = 0, vogal = 0, freq = null;
 
   // ---------- rosto da Xenai: esfera, holograma ou realista (mulher ou homem)
   const antigo = localStorage.getItem("xenai-rosto");                      // versão anterior: nenhum/mulher/homem
@@ -93,21 +93,103 @@
     const tc = t.getContext("2d", { willReadFrequently: true });
     tc.drawImage(img, 0, 0, N, N);
     g.palpebra = g.olhos.map(([x, y]) => {
-      const d = tc.getImageData(Math.round(x - iod * 0.08), Math.round(y - iod * 0.3), Math.max(2, Math.round(iod * 0.16)), Math.max(2, Math.round(iod * 0.08))).data;
+      const d = tc.getImageData(Math.round(x - iod * 0.1), Math.round(y + iod * 0.32), Math.max(2, Math.round(iod * 0.2)), Math.max(2, Math.round(iod * 0.08))).data;   // pele da bochecha (cabelo quase nunca cobre)
       let r = 0, gg = 0, b = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
       const n = d.length / 4;
-      return [r / n, gg / n, b / n].map(Math.round);
+      return [r / n * 0.9, gg / n * 0.88, b / n * 0.88].map(Math.round);
     });
     g.quadro = document.createElement("canvas"); g.quadro.width = g.quadro.height = N;
     g.queixoCv = document.createElement("canvas"); g.queixoCv.width = g.queixoCv.height = N;
+    g.cantos = [bd, be];
+    if (usarGL) {
+      g.vivo = window.RostoVivo.criar(real.cv, img, g);
+      if (!g.vivo) {   // sem WebGL: volta para o modo simples num canvas novo
+        usarGL = false;
+        const novo = real.cv.cloneNode();
+        real.cv.replaceWith(novo);
+        real.cv = novo;
+      }
+    }
     return g;
+  }
+
+  let usarGL = !!window.RostoVivo && !!document.createElement("canvas").getContext("webgl");
+
+  // ---------- emoções: cada frase da Xenai ganha uma expressão
+  const EMO = {
+    neutra:     { smile: .15 },
+    ouvindo:    { smile: .3, b: .18, squint: .05, tilt: .02 },
+    pensativa:  { smile: 0, bL: .55, bR: .05, furrow: .25, squint: .2, tilt: -.03, nod: -2 },
+    feliz:      { smile: .8, b: .35, squint: .3 },
+    rindo:      { smile: 1, b: .5, squint: .6, nod: 2 },
+    surpresa:   { smile: .1, b: 1, jaw: .18 },
+    curiosa:    { smile: .25, bL: .6, bR: .35, tilt: .035 },
+    triste:     { smile: -.55, inner: .9, nod: 4, tilt: .02 },
+    preocupada: { smile: -.2, inner: .45, furrow: .55 },
+    carinho:    { smile: .55, b: .15, squint: .35, tilt: .04 },
+  };
+  function emocaoDe(texto) {
+    const t = (texto || "").toLowerCase();
+    if (/(haha|kkk|hehe|rsrs|engraçad|piada|risada)/.test(t)) return "rindo";
+    if (/(sinto muito|que pena|infelizmente|triste|lament|perdeu|perda|que chato)/.test(t)) return "triste";
+    if (/(uau|nossa|caramba|sério\?|incrível|impressionante|que demais|não acredito|olha só)/.test(t)) return "surpresa";
+    if (/(cuidado|atenção|perig|não faça|evite|preocup|risco|grave)/.test(t)) return "preocupada";
+    if (/(hmm|deixa eu pensar|acho que|talvez|depende|na verdade|por um lado)/.test(t)) return "pensativa";
+    if (/(obrigad|de nada|carinho|abraço|fico feliz|com prazer|querid)/.test(t)) return "carinho";
+    if (/(ótimo|legal|maravilh|parabéns|que bom|perfeito|show|adoro|adorei|feliz|demais|top|oba|claro!)/.test(t)) return "feliz";
+    if (/\?\s*$/.test(t)) return "curiosa";
+    if (/!\s*$/.test(t)) return "feliz";
+    return "neutra";
+  }
+  let emoFala = "neutra";
+  const est = { smile: .15, b0: 0, b1: 0, inner: 0, furrow: 0, squint: 0, tilt: 0, nod: 0, jawB: 0 };
+  function alvoDe(nome) {
+    const e = EMO[nome] || EMO.neutra, b = e.b || 0;
+    return { smile: e.smile ?? .15, b0: b + (e.bL || 0), b1: b + (e.bR || 0), inner: e.inner || 0, furrow: e.furrow || 0,
+             squint: e.squint || 0, tilt: e.tilt || 0, nod: e.nod || 0, jawB: e.jaw || 0 };
+  }
+  let ultQuadro = performance.now(), falaLenta = 0, pulso = 0, pulsoPronto = 0, micro = 0, proxMicro = performance.now() + 4000, microAlvo = 0;
+
+  function desenharVivo(agora, fala, g) {
+    const dt = Math.min(0.1, (agora - ultQuadro) / 1000); ultQuadro = agora;
+    const s = agora / 1000;
+    const nome = window.__emoTeste || (fase === "falando" ? emoFala : fase === "ouvindo" ? "ouvindo"
+               : (fase === "pensando" || fase === "enviando") ? "pensativa" : "neutra");
+    const alvo = alvoDe(nome), k = 1 - Math.exp(-dt / 0.18);
+    for (const c in alvo) est[c] += (alvo[c] - est[c]) * k;
+    // ênfase na fala: as sobrancelhas sobem rapidinho quando a voz cresce
+    falaLenta += (fala - falaLenta) * 0.06;
+    if (fala - falaLenta > 0.26 && agora > pulsoPronto) { pulso = 0.4; pulsoPronto = agora + 380; }
+    pulso *= Math.exp(-dt / 0.22);
+    // microexpressões quando está parada
+    if (agora > proxMicro) { microAlvo = (Math.random() - 0.3) * 0.35; proxMicro = agora + 3000 + Math.random() * 4000; setTimeout(() => { microAlvo = 0; }, 450); }
+    micro += (microAlvo - micro) * k;
+    // piscar
+    if (inicioPisca < 0 && agora > proxPisca) inicioPisca = agora;
+    let pis = 0;
+    if (inicioPisca >= 0) {
+      const t = (agora - inicioPisca) / 160;
+      if (t >= 1) { inicioPisca = -1; proxPisca = agora + 2200 + Math.random() * 3800; } else pis = Math.sin(t * Math.PI);
+    }
+    abertura += (fala - abertura) * 0.7;
+    aceno += (fala * 4 - aceno) * 0.15;
+    const riso = nome === "rindo" ? Math.sin(s * 13) * 1.4 * Math.min(1, fala * 2) : 0;
+    g.vivo.desenhar({
+      jaw: Math.min(1.1, abertura + est.jawB), smile: est.smile + micro * 0.3, wide: vogal * Math.min(1, abertura * 2.5),
+      b0: est.b0 + pulso + micro, b1: est.b1 + pulso + micro, inner: est.inner, furrow: est.furrow,
+      blink: pis, squint: est.squint,
+      head: [Math.sin(s * 0.55) * 0.014 + Math.sin(s * 1.3) * 0.004 + est.tilt, 1.07 + Math.sin(s * 1.7) * 0.004,
+             Math.sin(s * 0.4) * 3 / 512, (Math.sin(s * 1.7) * 1.6 + aceno + est.nod + riso) / 512],
+    });
+    real.box.style.setProperty("--fala", fala.toFixed(2));
   }
 
   let proxPisca = performance.now() + 2500, inicioPisca = -1, abertura = 0, aceno = 0;
   function desenharReal(agora, fala) {
     const g = rostoAtual;
     if (!g) return;
+    if (g.vivo) return desenharVivo(agora, fala, g);
     const N = g.N, q = g.quadro.getContext("2d");
     q.setTransform(1, 0, 0, 1, 0, 0);
     q.filter = "none";
@@ -178,6 +260,7 @@
     real.box.style.setProperty("--fala", fala.toFixed(2));
   }
   aplicarRosto();
+  if (modo === "real") setTimeout(() => carregarRosto(false), 2500);
 
   // ---------- a Xenai vendo: câmera ou tela (uma de cada vez)
   let modoVer = null, verStream = null, frente = true;
@@ -284,8 +367,20 @@
     else if (fase === "ouvindo") lvl = Math.min(1, mic * 7);
     if (Math.abs(lvl - ultimoLvl) > 0.02) { ui.orb.style.setProperty("--lvl", lvl.toFixed(2)); ultimoLvl = lvl; }
     // boca do holograma acompanha a voz da Xenai
-    const alvoBoca = fase === "falando" ? Math.min(1, out * 6) : 0;
-    boca += (alvoBoca - boca) * 0.45;
+    const alvoBoca = fase === "falando" ? Math.min(1, Math.max(0, out * 6.5 - 0.04)) : 0;
+    boca += (alvoBoca - boca) * (alvoBoca > boca ? 0.65 : 0.3);
+    if (fase === "falando" && outAnalyser) {
+      if (!freq || freq.length !== outAnalyser.frequencyBinCount) freq = new Uint8Array(outAnalyser.frequencyBinCount);
+      outAnalyser.getByteFrequencyData(freq);
+      const hz = ctx.sampleRate / outAnalyser.fftSize, faixa = (a, b) => {
+        let t = 0, n = 0;
+        for (let i = Math.floor(a / hz); i <= Math.min(freq.length - 1, Math.ceil(b / hz)); i++) { t += freq[i]; n++; }
+        return t / Math.max(1, n);
+      };
+      const grave = faixa(250, 1000), agudo = faixa(1800, 5000);
+      const alvoV = Math.max(-0.7, Math.min(1, (agudo / (grave + 8) - 0.45) * 1.6));   // "i/e/s" = boca larga, "o/u" = boca redonda
+      vogal += (alvoV - vogal) * 0.3;
+    } else vogal *= 0.85;
     if (window.__falaTeste != null) boca = window.__falaTeste;   // só para testes automáticos
     if (Math.abs(boca - ultimaBoca) > 0.015) { ui.holo.style.setProperty("--fala", boca.toFixed(2)); ultimaBoca = boca; }
     if (modo === "real") desenharReal(agora, boca);
@@ -379,6 +474,7 @@
             const au = new Audio();          // já começa a baixar enquanto o trecho anterior toca
             au.preload = "auto";
             au.src = ev.audio;
+            au._emo = emocaoDe(ev.texto);
             au.load();
             fila.push(au);
             if (!tocando) tocarProxima();
@@ -402,6 +498,7 @@
       const src = ctx.createMediaElementSource(a);
       src.connect(outAnalyser);
     } catch (_) { /* sem análise de volume: tudo bem */ }
+    emoFala = a._emo || "neutra";
     setFase("falando");
     a.onended = a.onerror = () => { if (tocando === a) tocarProxima(); };
     a.play().catch(() => { if (tocando === a) tocarProxima(); });
@@ -442,7 +539,7 @@
     await ctx.resume();
     micAnalyser = ctx.createAnalyser(); micAnalyser.fftSize = 1024;
     ctx.createMediaStreamSource(stream).connect(micAnalyser);
-    outAnalyser = ctx.createAnalyser(); outAnalyser.fftSize = 1024;
+    outAnalyser = ctx.createAnalyser(); outAnalyser.fftSize = 512; outAnalyser.smoothingTimeConstant = 0.2;
     outAnalyser.connect(ctx.destination);
     cid = null; muted = false; turno = 0; fila = []; tocando = null; ruido = 0.01;
     ui.mute.classList.remove("on");

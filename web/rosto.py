@@ -63,6 +63,9 @@ def _pontos(img):
         return None
     if abs(olho_d[1] - olho_e[1]) > 0.06 * h or abs(boca_d[1] - boca_e[1]) > 0.06 * h:
         return None
+    iod = abs(olho_e[0] - olho_d[0])
+    if abs(nariz[0] - (olho_d[0] + olho_e[0]) / 2) > 0.12 * iod:   # rosto virado de lado: tenta outro
+        return None
     return {"rosto": [x, y, w, h], "olhos": [olho_d, olho_e], "nariz": nariz, "boca": [boca_d, boca_e],
             "tamanho": [W, H]}
 
@@ -96,6 +99,20 @@ def obter(uid: int, genero: str, novo: bool = False) -> dict:
         img.save(PASTA / arquivo, quality=92)
         info_arq.write_text(json.dumps({"seed": seed, "arquivo": arquivo, "pontos": pts}))
         return {"url": f"/media/rostos/{arquivo}", "pontos": pts}
+
+
+def preparar_outro(uid: int, genero: str):
+    """Depois do primeiro rosto, já deixa o do outro gênero pronto (em segundo plano)."""
+    outro = "homem" if genero == "mulher" else "mulher"
+    if not (PASTA / f"{uid}_{outro}.json").exists():
+        threading.Thread(target=lambda: _tentar(uid, outro), daemon=True).start()
+
+
+def _tentar(uid, genero):
+    try:
+        obter(uid, genero)
+    except Exception as e:  # noqa: BLE001
+        print("[rosto] não preparei o outro rosto:", e)
 
 
 def apagar_do_usuario(uid: int):
