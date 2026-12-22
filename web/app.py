@@ -486,6 +486,13 @@ def page_index(xenai_session: str | None = Cookie(None)):
     return FileResponse(BASE / "static" / "chat.html")
 
 
+@app.get("/sw.js")
+def service_worker():
+    # na raiz para valer para o site todo; nunca guardado em cache, para atualizar sempre
+    return FileResponse(BASE / "static" / "sw.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
 @app.get("/login")
 def page_login(xenai_session: str | None = Cookie(None)):
     if current_user(xenai_session):
