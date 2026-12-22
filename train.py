@@ -53,6 +53,9 @@ def main():
     p.add_argument("--max_tokens", type=int, default=0, help="0 = 1 época de train.bin")
     p.add_argument("--micro_batch", type=int, default=0, help="sobrescreve o micro batch")
     p.add_argument("--batch_tokens", type=int, default=0, help="sobrescreve tokens por passo")
+    for k in ("warmup_steps", "eval_interval", "eval_iters", "save_interval"):
+        p.add_argument(f"--{k}", type=int, default=0, help=f"sobrescreve {k}")
+    p.add_argument("--lr", type=float, default=0, help="sobrescreve a taxa de aprendizado")
     p.add_argument("--device", default="auto")
     p.add_argument("--compile", action="store_true")
     p.add_argument("--resume", action="store_true")
@@ -67,6 +70,11 @@ def main():
         tcfg["micro_batch"] = args.micro_batch
     if args.batch_tokens:
         tcfg["batch_tokens"] = args.batch_tokens
+    for k in ("warmup_steps", "eval_interval", "eval_iters", "save_interval"):
+        if getattr(args, k):
+            tcfg[k] = getattr(args, k)
+    if args.lr:
+        tcfg["lr"], tcfg["min_lr"] = args.lr, args.lr / 10
 
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
     torch.manual_seed(args.seed)

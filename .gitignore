@@ -3,3 +3,7 @@ __pycache__/
 *.log
 checkpoints/*/best.pt
 checkpoints/*/last.pt
+web/xenai.db
+web/server.log
+qwen/base*/
+qwen/xenai-chat/

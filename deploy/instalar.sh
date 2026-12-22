@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Instala a Xenai (site + modelo) num servidor Ubuntu/Debian e publica pelo Tailscale.
+#
+#   curl -fsSL https://raw.githubusercontent.com/JFENET1/xenaij/claude/xenai-projeto/deploy/instalar.sh | bash
+#
+set -euo pipefail
+
+REPO="https://github.com/JFENET1/xenaij.git"
+BRANCH="${XENAI_BRANCH:-claude/xenai-projeto}"
+DIR="${XENAI_DIR:-$HOME/xenaij}"
+PORT="${XENAI_PORT:-8000}"
+
+echo "==> Instalando pacotes do sistema"
+sudo apt-get update -y
+sudo apt-get install -y git python3 python3-venv python3-pip curl
+
+echo "==> Baixando o projeto em $DIR"
+if [ -d "$DIR/.git" ]; then
+  git -C "$DIR" fetch origin "$BRANCH" && git -C "$DIR" checkout "$BRANCH" && git -C "$DIR" pull --ff-only
+else
+  git clone -b "$BRANCH" "$REPO" "$DIR"
+fi
+cd "$DIR"
+
+echo "==> Criando ambiente Python"
+python3 -m venv venv
+. venv/bin/activate
+pip install --upgrade pip
+if command -v nvidia-smi >/dev/null 2>&1; then
+  pip install torch
+else
+  pip install torch --index-url https://download.pytorch.org/whl/cpu
+fi
+pip install -r web/requirements.txt
+
+echo "==> Montando o modelo da Xenai (baixa ~1 GB do Hugging Face)"
+(cd qwen && python montar_modelo.py --lora xenai-chat-lora --saida xenai-chat)
+
+echo "==> Criando o serviço systemd 'xenai'"
+sudo tee /etc/systemd/system/xenai.service >/dev/null <<EOF
+[Unit]
+Description=Xenai - site e assistente de IA
+After=network-online.target
+
+[Service]
+User=$USER
+WorkingDirectory=$DIR/web
+Environment=XENAI_MODEL=$DIR/qwen/xenai-chat
+Environment=XENAI_DB=$DIR/web/xenai.db
+ExecStart=$DIR/venv/bin/uvicorn app:app --host 127.0.0.1 --port $PORT
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now xenai
+sleep 3
+sudo systemctl --no-pager status xenai | head -5 || true
+
+echo "==> Instalando o Tailscale"
+if ! command -v tailscale >/dev/null 2>&1; then
+  curl -fsSL https://tailscale.com/install.sh | sh
+fi
+if ! sudo tailscale status >/dev/null 2>&1; then
+  echo ">>> Abra o link abaixo no navegador para conectar este servidor à sua conta Tailscale:"
+  sudo tailscale up
+fi
+
+if [ "${XENAI_PUBLICO:-0}" = "1" ]; then
+  echo "==> Publicando na internet (Tailscale Funnel)"
+  sudo tailscale funnel --bg "$PORT"
+else
+  echo "==> Publicando na sua rede Tailscale (HTTPS)"
+  sudo tailscale serve --bg "$PORT"
+fi
+
+echo
+echo "Pronto! A Xenai está no ar. Endereço:"
+sudo tailscale serve status 2>/dev/null || sudo tailscale funnel status
