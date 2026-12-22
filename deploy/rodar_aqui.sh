@@ -2,7 +2,7 @@
 # Sobe o site da Xenai + Tailscale nesta máquina e fica esperando (mantém tudo vivo).
 mkdir -p /var/run/tailscale
 cd /home/user/xenai/web
-XENAI_MODEL=/home/user/xenai/qwen/xenai-chat python3 -m uvicorn app:app --host 127.0.0.1 --port 8000 > server.log 2>&1 &
+XENAI_MODEL=/home/user/xenai/qwen/xenai-chat python3 -m uvicorn app:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 5 > server.log 2>&1 &
 WEB=$!
 tailscaled --tun=userspace-networking --no-logs-no-support \
   --state=/var/lib/tailscale/tailscaled.state --socket=/var/run/tailscale/tailscaled.sock \
