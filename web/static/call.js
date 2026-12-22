@@ -16,16 +16,168 @@
   let recorder = null, falando = false, inicioFala = 0, ultimaVoz = 0, ruido = 0.01;
   let fila = [], tocando = null, respostaAcabou = true, ultimoLvl = 0, boca = 0, ultimaBoca = 0;
 
-  // ---------- rosto em holograma (mulher, homem ou só a esfera)
-  function escolherRosto(r) {
-    if (!["nenhum", "mulher", "homem"].includes(r)) r = "nenhum";
-    localStorage.setItem("xenai-rosto", r);
-    ui.holo.dataset.rosto = r;
-    ui.box.classList.toggle("com-rosto", r !== "nenhum");
-    ui.rosto.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.rosto === r));
+  // ---------- rosto da Xenai: esfera, holograma ou realista (mulher ou homem)
+  const antigo = localStorage.getItem("xenai-rosto");                      // versão anterior: nenhum/mulher/homem
+  let modo = localStorage.getItem("xenai-rosto-modo") || (antigo && antigo !== "nenhum" ? "holo" : "esfera");
+  let genero = localStorage.getItem("xenai-rosto-genero") || (antigo === "homem" ? "homem" : "mulher");
+  const elModo = el("call-modo"), elGen = el("call-genero"), real = { box: el("real"), cv: el("real-cv") };
+  function aplicarRosto() {
+    localStorage.setItem("xenai-rosto-modo", modo);
+    localStorage.setItem("xenai-rosto-genero", genero);
+    ui.holo.dataset.rosto = modo === "holo" ? genero : "nenhum";
+    ui.box.classList.toggle("com-rosto", modo !== "esfera");
+    ui.box.classList.toggle("modo-real", modo === "real");
+    elModo.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.modo === modo));
+    elGen.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.genero === genero));
+    if (modo === "real" && !ui.box.classList.contains("hidden")) carregarRosto(false);
   }
-  ui.rosto.querySelectorAll("button").forEach((b) => { b.onclick = () => escolherRosto(b.dataset.rosto); });
-  escolherRosto(localStorage.getItem("xenai-rosto") || "nenhum");
+  elModo.querySelectorAll("button").forEach((b) => { b.onclick = () => { modo = b.dataset.modo; aplicarRosto(); }; });
+  elGen.querySelectorAll("button").forEach((b) => { b.onclick = () => { genero = b.dataset.genero; aplicarRosto(); }; });
+  el("call-novo").onclick = () => carregarRosto(true);
+
+  // ---------- rosto realista: retrato gerado pela IA de imagens, animado ao vivo aqui no aparelho
+  const rostos = {};            // genero -> rosto pronto
+  let rostoAtual = null, pedidoRosto = 0;
+  async function carregarRosto(novo) {
+    const g = genero;
+    if (!novo && rostos[g]) { rostoAtual = rostos[g]; return; }
+    const meu = ++pedidoRosto;
+    real.box.classList.add("carregando");
+    try {
+      const fd = new FormData();
+      fd.append("genero", g);
+      if (novo) fd.append("novo", "true");
+      const r = await fetch("/api/call/rosto", { method: "POST", body: fd, credentials: "same-origin" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Não consegui criar o rosto.");
+      const img = new Image();
+      img.src = d.url;
+      await img.decode();
+      rostos[g] = prepararRosto(img, d.pontos);
+      if (meu === pedidoRosto && genero === g) rostoAtual = rostos[g];
+    } catch (e) {
+      if (meu === pedidoRosto) linha(e.message || "Não consegui criar o rosto.", "erro");
+    }
+    if (meu === pedidoRosto) real.box.classList.remove("carregando");
+  }
+
+  function prepararRosto(img, p) {
+    const N = 512, k = N / p.tamanho[0];
+    const sc = (v) => v * k;
+    const [fx, fy, fw, fh] = p.rosto.map(sc);
+    const [od, oe] = p.olhos.map((o) => [sc(o[0]), sc(o[1])]);
+    const [bd, be] = p.boca.map((o) => [sc(o[0]), sc(o[1])]);
+    const iod = Math.hypot(oe[0] - od[0], oe[1] - od[1]);
+    const g = {
+      img, N, fw, fh, iod,
+      olhos: [od, oe],
+      bx: (bd[0] + be[0]) / 2, by: (bd[1] + be[1]) / 2 + fh * 0.03, bw: Math.hypot(be[0] - bd[0], be[1] - bd[1]),
+      queixo: fy + fh * 0.98,
+    };
+    g.fimPescoco = Math.min(N, g.queixo + fh * 0.4);
+    g.x0 = Math.max(0, g.bx - fw * 0.62); g.x1 = Math.min(N, g.bx + fw * 0.62);
+    // máscara da mandíbula: forte no centro do queixo, some nas bochechas e no pescoço
+    const m = document.createElement("canvas"); m.width = m.height = N;
+    const mc = m.getContext("2d");
+    const hz = mc.createLinearGradient(g.x0, 0, g.x1, 0);
+    hz.addColorStop(0, "rgba(0,0,0,0)"); hz.addColorStop(0.22, "rgba(0,0,0,1)");
+    hz.addColorStop(0.78, "rgba(0,0,0,1)"); hz.addColorStop(1, "rgba(0,0,0,0)");
+    mc.fillStyle = hz; mc.fillRect(0, 0, N, N);
+    mc.globalCompositeOperation = "destination-in";
+    const vt = mc.createLinearGradient(0, g.by, 0, g.fimPescoco);
+    vt.addColorStop(0, "rgba(0,0,0,1)"); vt.addColorStop(0.7, "rgba(0,0,0,1)"); vt.addColorStop(1, "rgba(0,0,0,0)");
+    mc.fillStyle = vt; mc.fillRect(0, 0, N, N);
+    g.mascara = m;
+    // cor da pálpebra: a pele logo acima de cada olho
+    const t = document.createElement("canvas"); t.width = t.height = N;
+    const tc = t.getContext("2d", { willReadFrequently: true });
+    tc.drawImage(img, 0, 0, N, N);
+    g.palpebra = g.olhos.map(([x, y]) => {
+      const d = tc.getImageData(Math.round(x - iod * 0.08), Math.round(y - iod * 0.3), Math.max(2, Math.round(iod * 0.16)), Math.max(2, Math.round(iod * 0.08))).data;
+      let r = 0, gg = 0, b = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+      const n = d.length / 4;
+      return [r / n, gg / n, b / n].map(Math.round);
+    });
+    g.quadro = document.createElement("canvas"); g.quadro.width = g.quadro.height = N;
+    g.queixoCv = document.createElement("canvas"); g.queixoCv.width = g.queixoCv.height = N;
+    return g;
+  }
+
+  let proxPisca = performance.now() + 2500, inicioPisca = -1, abertura = 0, aceno = 0;
+  function desenharReal(agora, fala) {
+    const g = rostoAtual;
+    if (!g) return;
+    const N = g.N, q = g.quadro.getContext("2d");
+    q.setTransform(1, 0, 0, 1, 0, 0);
+    q.filter = "none";
+    q.drawImage(g.img, 0, 0, N, N);
+    // boca: a mandíbula desce acompanhando a voz
+    abertura += (fala - abertura) * 0.5;
+    const d = abertura * g.fh * 0.07;
+    if (d > 0.4) {
+      // deformação contínua: logo abaixo da boca a pele estica, o queixo desce inteiro e o pescoço volta ao lugar
+      const faixa = g.fh * 0.1, alt = g.fimPescoco - g.queixo;
+      const desl = (y) => y < g.by + faixa ? d * Math.sin(((y - g.by) / faixa) * Math.PI / 2)
+                        : y < g.queixo ? d : d * (1 - (y - g.queixo) / alt);
+      const j = g.queixoCv.getContext("2d");
+      j.globalCompositeOperation = "source-over";
+      j.clearRect(0, 0, N, N);
+      const w = g.x1 - g.x0, kx = g.img.naturalWidth / N, ky = g.img.naturalHeight / N;
+      for (let y = Math.floor(g.by); y < g.fimPescoco; y += 2) {
+        const a = desl(y), b = desl(y + 2);
+        j.drawImage(g.img, g.x0 * kx, y * ky, w * kx, 2 * ky, g.x0, y + a, w, 2 + (b - a) + 0.8);
+      }
+      j.globalCompositeOperation = "destination-in";
+      j.drawImage(g.mascara, 0, 0);
+      q.drawImage(g.queixoCv, 0, 0);
+      // a boca aberta por dentro (macia, com sombra em cima e língua embaixo)
+      const cy = g.by + d * 0.42, ry = d * 0.52 + 0.6, rx = g.bw * (0.3 + abertura * 0.06);
+      q.save();
+      q.filter = "blur(1.4px)";
+      q.beginPath(); q.ellipse(g.bx, cy, rx, ry, 0, 0, Math.PI * 2); q.clip();
+      const lg = q.createLinearGradient(0, cy - ry, 0, cy + ry);
+      lg.addColorStop(0, "#14050a"); lg.addColorStop(0.55, "#2b0b10"); lg.addColorStop(1, "#6b2228");
+      q.fillStyle = lg; q.fillRect(g.bx - rx, cy - ry, rx * 2, ry * 2);
+      q.restore();
+      q.filter = "none";
+    }
+    // piscar (rápido e natural, a cada 2,5 a 6 s)
+    if (inicioPisca < 0 && agora > proxPisca) inicioPisca = agora;
+    if (inicioPisca >= 0) {
+      const t = (agora - inicioPisca) / 170;
+      if (t >= 1) { inicioPisca = -1; proxPisca = agora + 2500 + Math.random() * 3500; }
+      else {
+        const b = Math.sin(t * Math.PI);
+        q.filter = "blur(1px)";
+        g.olhos.forEach(([x, y], i) => {
+          const ew = g.iod * 0.3, eh = g.iod * 0.13, [r, gg, bb] = g.palpebra[i];
+          q.save();
+          q.beginPath(); q.ellipse(x, y, ew, eh * 1.25, 0, 0, Math.PI * 2); q.clip();
+          const topo = y - eh * 1.25, baixo = topo + b * eh * 2.6;
+          const lg = q.createLinearGradient(0, topo, 0, baixo);
+          lg.addColorStop(0, `rgb(${r},${gg},${bb})`); lg.addColorStop(1, `rgb(${r * 0.82 | 0},${gg * 0.78 | 0},${bb * 0.78 | 0})`);
+          q.fillStyle = lg; q.fillRect(x - ew, topo, ew * 2, baixo - topo);
+          q.strokeStyle = "rgba(25,12,10,.75)"; q.lineWidth = 1.6;
+          q.beginPath(); q.ellipse(x, baixo - eh * 0.2, ew * 0.95, eh * 0.35, 0, 0, Math.PI); q.stroke();
+          q.restore();
+        });
+        q.filter = "none";
+      }
+    }
+    // cabeça viva: respira, balança de leve e acena um pouco quando fala
+    const c = real.cv.getContext("2d"), s = agora / 1000;
+    aceno += (fala * 4 - aceno) * 0.15;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, N, N);
+    c.translate(N / 2, N * 0.62);
+    c.rotate(Math.sin(s * 0.55) * 0.014 + Math.sin(s * 1.3) * 0.004);
+    c.scale(1.07 + Math.sin(s * 1.7) * 0.004, 1.07 + Math.sin(s * 1.7) * 0.004);
+    c.translate(-N / 2 + Math.sin(s * 0.4) * 3, -N * 0.62 + Math.sin(s * 1.7) * 1.6 + aceno);
+    c.drawImage(g.quadro, 0, 0);
+    real.box.style.setProperty("--fala", fala.toFixed(2));
+  }
+  aplicarRosto();
 
   // ---------- a Xenai vendo: câmera ou tela (uma de cada vez)
   let modoVer = null, verStream = null, frente = true;
@@ -134,7 +286,9 @@
     // boca do holograma acompanha a voz da Xenai
     const alvoBoca = fase === "falando" ? Math.min(1, out * 6) : 0;
     boca += (alvoBoca - boca) * 0.45;
+    if (window.__falaTeste != null) boca = window.__falaTeste;   // só para testes automáticos
     if (Math.abs(boca - ultimaBoca) > 0.015) { ui.holo.style.setProperty("--fala", boca.toFixed(2)); ultimaBoca = boca; }
+    if (modo === "real") desenharReal(agora, boca);
 
     if (fase !== "ouvindo" || muted) { descartarGravacao(); return; }
     // grava sempre enquanto escuta (assim o começo da frase não se perde)
@@ -299,6 +453,7 @@
       ui.time.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
     }, 1000);
     setFase("ouvindo", "Pode falar, estou ouvindo...");
+    if (modo === "real") carregarRosto(false);
     loop();
   }
 

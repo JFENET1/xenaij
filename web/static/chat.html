@@ -16,8 +16,8 @@
   if (pref === "leve" || (pref !== "completo" && fraco)) document.documentElement.classList.add("lite");
 })();
 </script>
-<link rel="stylesheet" href="/static/style.css?v=1222m">
-<link rel="stylesheet" href="/static/tema.css?v=1222m">
+<link rel="stylesheet" href="/static/style.css?v=1222n">
+<link rel="stylesheet" href="/static/tema.css?v=1222n">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -304,9 +304,20 @@
       <div class="holo-scan"></div>
       <div class="holo-base"><i></i><i></i></div>
     </div>
+    <div class="real" id="real" aria-hidden="true">
+      <canvas id="real-cv" width="512" height="512"></canvas>
+      <span class="real-tag">Ao vivo</span>
+      <div class="real-load" id="real-load"><i></i><b>Criando o rosto da Xenai...</b></div>
+    </div>
   </div>
-  <div class="call-rosto" id="call-rosto" role="radiogroup" aria-label="Rosto da Xenai">
-    <button data-rosto="nenhum">Sem rosto</button><button data-rosto="mulher">Mulher</button><button data-rosto="homem">Homem</button>
+  <div class="call-escolha">
+    <div class="call-rosto" id="call-modo" role="radiogroup" aria-label="Rosto da Xenai">
+      <button data-modo="esfera">Esfera</button><button data-modo="holo">Holograma</button><button data-modo="real">Realista</button>
+    </div>
+    <div class="call-rosto" id="call-genero" role="radiogroup" aria-label="Gênero do rosto">
+      <button data-genero="mulher">Mulher</button><button data-genero="homem">Homem</button>
+    </div>
+    <button class="call-novo" id="call-novo" title="Gerar outro rosto realista"><svg class="i sm"><use href="#i-flip"/></svg></button>
   </div>
   <div class="call-video hidden" id="call-video"><video id="call-cam" playsinline muted autoplay></video>
     <span id="call-video-tag"></span><button id="call-flip" title="Trocar câmera"><svg class="i sm"><use href="#i-flip"/></svg></button></div>
@@ -319,9 +330,9 @@
     <button class="call-ctl" id="call-tela" title="Deixar a Xenai ver a sua tela"><svg class="i"><use href="#i-monitor"/></svg></button>
   </div>
 </div>
-<script src="/static/chat.js?v=1222m"></script>
-<script src="/static/call.js?v=1222m"></script>
-<script src="/static/tema.js?v=1222m"></script>
+<script src="/static/chat.js?v=1222n"></script>
+<script src="/static/call.js?v=1222n"></script>
+<script src="/static/tema.js?v=1222n"></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});</script>
 </body>
 </html>

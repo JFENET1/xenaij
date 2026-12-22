@@ -363,7 +363,7 @@ body.thinking .msg.assistant:last-child .logo.sm { animation: glow 1.4s ease-in-
 
 .call { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center;
   justify-content: space-between; padding: 22px 18px 34px; color: #fff;
-  background: radial-gradient(120% 80% at 50% 40%, rgba(30,30,40,.55), rgba(5,5,8,.9));
+  background: radial-gradient(120% 80% at 50% 40%, rgba(22,22,32,.9), rgba(5,5,8,.97));
   -webkit-backdrop-filter: blur(30px) saturate(160%); backdrop-filter: blur(30px) saturate(160%);
   animation: pop .35s cubic-bezier(.2,.8,.2,1); --lvl: 0; }
 .call.hidden { display: none; }
@@ -807,9 +807,9 @@ details.pensar.ativo summary svg:first-child { animation: girarEstrela 1.6s ease
 /* linhas de varredura do holograma */
 .holo-scan { position: absolute; inset: 0 0 18% 0; pointer-events: none; mix-blend-mode: screen;
   background: repeating-linear-gradient(0deg, rgba(103,232,249,.10) 0 1px, transparent 1px 4px);
-  -webkit-mask: radial-gradient(60% 55% at 50% 45%, #000 60%, transparent 100%); mask: radial-gradient(60% 55% at 50% 45%, #000 60%, transparent 100%); }
+  -webkit-mask: radial-gradient(34% 44% at 50% 40%, #000 55%, transparent 100%); mask: radial-gradient(34% 44% at 50% 40%, #000 55%, transparent 100%); }
 .holo-scan::after { content: ""; position: absolute; left: 0; right: 0; height: 18%; top: 0;
-  background: linear-gradient(transparent, rgba(165,243,252,.28), transparent); animation: holoVarre 3.2s linear infinite; }
+  background: linear-gradient(transparent, rgba(165,243,252,.16), transparent); animation: holoVarre 3.2s linear infinite; }
 @keyframes holoVarre { from { transform: translateY(-20%); } to { transform: translateY(520%); } }
 /* luz do projetor e base */
 .holo-luz { position: absolute; left: 8%; right: 8%; bottom: 4%; top: 10%;
@@ -853,3 +853,27 @@ html.lite .holo-scan::after { animation-duration: 5s; }
   .call-video { top: 58px; right: 10px; width: 30vw; }
 }
 .call-lines p.info { align-self: center; font-size: 12.5px; color: #a5f3fc; background: rgba(103,232,249,.08); border-color: rgba(103,232,249,.25); }
+
+/* ---------- CallHere · escolha do rosto e rosto realista ao vivo ---------- */
+.call-escolha { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.call-escolha .call-rosto { margin: 0; }
+.call:not(.com-rosto) #call-genero, .call:not(.modo-real) .call-novo { display: none; }
+.call-novo { width: 38px; height: 38px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07);
+  color: #e9d5ff; display: grid; place-items: center; cursor: pointer; }
+.call-novo:hover { background: rgba(168,85,247,.25); }
+.real { display: none; position: relative; width: min(64vw, 300px, 40vh); aspect-ratio: 1; border-radius: 30px; overflow: hidden;
+  background: #120a1e; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 20px 60px rgba(0,0,0,.6), 0 0 calc(30px + var(--fala, 0) * 40px) rgba(168,85,247,.45);
+  transition: box-shadow .12s; }
+.call.modo-real .orb, .call.modo-real .holo { display: none; }
+.call.modo-real .real { display: block; }
+.real canvas { width: 100%; height: 100%; display: block; }
+.real-tag { position: absolute; left: 12px; top: 12px; font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
+  padding: 4px 9px 4px 20px; border-radius: 999px; background: rgba(0,0,0,.5); color: #fff; }
+.real-tag::before { content: ""; position: absolute; left: 8px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%;
+  background: #ef4444; box-shadow: 0 0 6px #ef4444; animation: holoPulsa 1.6s infinite; }
+.real-load { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: radial-gradient(circle at 50% 40%, rgba(168,85,247,.25), rgba(10,6,18,.92)); text-align: center; padding: 20px; }
+.real.carregando .real-load { display: flex; }
+.real-load i { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255,255,255,.15); border-top-color: #c084fc; animation: spin .9s linear infinite; }
+.real-load b { font-size: 14px; color: #e9d5ff; }
+.call[data-fase="mudo"] .real { filter: grayscale(.8) brightness(.6); }

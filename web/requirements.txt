@@ -14,3 +14,4 @@ edge-tts>=6.1
 piper-tts>=1.2
 numpy
 llama-cpp-python>=0.3
+opencv-python-headless

@@ -45,6 +45,7 @@ import memoria
 import pesquisa
 import tarefas
 import video
+import rosto
 import visao
 import voz
 from privacidade import FiltroStream, remover_dados_pessoais
@@ -690,7 +691,7 @@ def upload_publico(up):
             "poster": f"/media/{up['poster']}" if up.get("poster") else None, "chars": len(up["text"] or "")}
 
 
-MEDIA_RE = re.compile(r"^(uploads/|voz/|videos/|prev/)?[0-9a-f]{32}p?\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav|mp4|webm|m4v|mov)$")
+MEDIA_RE = re.compile(r"^(uploads/|voz/|videos/|prev/|rostos/)?[0-9a-f]{32}p?\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav|mp4|webm|m4v|mov)$")
 ARQ_RE = re.compile(r"^arquivos/([0-9a-f]{32})/([\w.\-]{1,80})$")
 
 
@@ -1600,6 +1601,18 @@ def ver_imagem(dados: bytes, fonte: str) -> str:
             # nunca passa telefone, IP, e-mail etc. que estejam na tela
             partes.insert(0, "Texto que aparece na tela:\n" + remover_dados_pessoais(txt)[:1500])
     return "\n".join(partes)
+
+
+@app.post("/api/call/rosto")
+async def call_rosto(genero: str = Form("mulher"), novo: bool = Form(False),
+                     xenai_session: str | None = Cookie(None)):
+    """Rosto realista da Xenai para a chamada (gerado uma vez e guardado; 'novo' gera outro)."""
+    u = require_user(xenai_session)
+    try:
+        import asyncio
+        return await asyncio.to_thread(rosto.obter, u["id"], genero, novo)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"Não consegui criar o rosto agora ({e}). Tente de novo.")
 
 
 @app.post("/api/call")

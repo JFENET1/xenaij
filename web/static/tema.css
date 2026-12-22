@@ -22,7 +22,7 @@ html.tema-natal, html.tema-natal body, html.tema-anonovo, html.tema-anonovo body
 @keyframes janela { 50% { fill: #fde68a; } }
 
 /* Papai Noel acenando no canto */
-.noel-box { position: absolute; right: max(1.5vw, 10px); bottom: 150px; width: min(27vh, 15vw); max-width: 250px; min-width: 150px;
+.noel-box { position: absolute; right: max(1vw, 8px); bottom: 150px; width: min(27vh, calc((100vw - 268px - 760px) / 2 - 20px)); max-width: 250px; min-width: 110px;
   animation: noelBalanca 5s ease-in-out infinite; transform-origin: 50% 100%; opacity: .92;
   filter: drop-shadow(0 18px 30px rgba(0,0,0,.5)); }
 .noel-box svg { width: 100%; height: auto; display: block; overflow: visible; }
@@ -93,7 +93,10 @@ html.tema-natal .side-btn svg.i, html.tema-natal .tool svg.i { transition: color
 html.tema-natal .side-btn:hover svg.i, html.tema-natal .tool:hover svg.i { color: #fbbf24; }
 html.tema-natal .t-badge { color: #fff; }
 /* borda em bastão de doce enquanto ela pensa */
-html.tema-natal .composer::before { background: repeating-conic-gradient(from var(--ang), #e63946 0 18deg, #fff 18deg 36deg); }
+html.tema-natal .composer::before { background: repeating-linear-gradient(-45deg, #e63946 0 9px, #fff 9px 18px, #16a34a 18px 27px, #fff 27px 36px);
+  background-size: 51px 51px; }
+html.tema-natal body.thinking .composer::before { animation: bengala .9s linear infinite; }
+@keyframes bengala { to { background-position: 51px 0; } }
 
 /* ---------- animação ao escrever: floco de neve girando com faíscas coloridas ---------- */
 html.tema-natal .magic svg, html.tema-anonovo .magic svg { display: none; }
@@ -161,3 +164,8 @@ html.tema-anonovo body.thinking .msg.assistant:last-child > .logo.sm { animation
 @media (prefers-reduced-motion: reduce) {
   .voo, .noel-box, .noel .aceno, .noel .presente, .estr, .pisca { animation: none !important; }
 }
+
+/* caixa de texto legível em cima da neve; Papai Noel some de vez se a tela for estreita demais */
+html.tema-natal .composer, html.tema-anonovo .composer { background: rgba(12, 16, 34, .86); }
+html.tema-natal .composer textarea::placeholder, html.tema-anonovo .composer textarea::placeholder { color: #aab3c8; }
+@media (min-width: 721px) and (max-width: 1180px) { .noel-box { display: none; } }
