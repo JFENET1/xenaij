@@ -16,9 +16,9 @@
   if (pref === "leve" || (pref !== "completo" && fraco)) document.documentElement.classList.add("lite");
 })();
 </script>
-<link rel="stylesheet" href="/static/style.css?v=1222q">
-<link rel="stylesheet" href="/static/tema.css?v=1222q">
-<link rel="stylesheet" href="/static/chatgpt.css?v=1222q">
+<link rel="stylesheet" href="/static/style.css?v=1222r">
+<link rel="stylesheet" href="/static/tema.css?v=1222r">
+<link rel="stylesheet" href="/static/chatgpt.css?v=1222r">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -64,6 +64,11 @@
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
   <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></symbol>
   <symbol id="i-flip" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></symbol>
+  <symbol id="i-hub" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><path d="M17.2 3.2l1 2.3 2.3 1-2.3 1-1 2.3-1-2.3-2.3-1 2.3-1z"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="i-hangup" viewBox="0 0 24 24"><path d="M10.7 13.3a16 16 0 0 0 3.4 2.6l1.2-1.2a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-3.3-2.7m-2.3-3A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.4 2.1L8 9.9"/><path d="M22 2 2 22"/></symbol>
@@ -78,6 +83,7 @@
     </div>
     <button class="side-btn" id="new-chat"><svg class="i"><use href="#i-edit"/></svg>Nova conversa</button>
     <button class="side-btn code" id="new-code"><svg class="i"><use href="#i-code"/></svg>Xena Code: criar site</button>
+    <button class="side-btn hub-btn" id="open-hub"><svg class="i"><use href="#i-hub"/></svg>Xenai Hub<span class="t-badge hidden" id="hub-badge">0</span></button>
     <button class="side-btn" id="open-tarefas"><svg class="i"><use href="#i-tasks"/></svg>Tarefas<span class="t-badge hidden" id="t-badge">0</span></button>
     <div class="conv-label">Conversas</div>
     <div class="conv-list" id="conv-list"></div>
@@ -142,6 +148,18 @@
 </div>
 
 <!-- Configurações -->
+<!-- Xenai Hub -->
+<div class="overlay hidden" id="hub">
+  <div class="modal hub-modal">
+    <header><h3>Xenai Hub</h3><button class="icon-btn" id="close-hub"><svg class="i"><use href="#i-x"/></svg></button></header>
+    <div class="body">
+      <p class="hub-intro">Os eventos que estão acontecendo agora. Cumpra as missões e ganhe
+        <b>+10 mensagens e +10 imagens</b> em cada uma.</p>
+      <div id="hub-lista"><div class="spinner"></div></div>
+    </div>
+  </div>
+</div>
+
 <!-- Tarefas -->
 <div class="overlay hidden" id="tarefas">
   <div class="modal">
@@ -331,10 +349,10 @@
     <button class="call-ctl" id="call-tela" title="Deixar a Xenai ver a sua tela"><svg class="i"><use href="#i-monitor"/></svg></button>
   </div>
 </div>
-<script src="/static/chat.js?v=1222q"></script>
-<script src="/static/rosto-vivo.js?v=1222q"></script>
-<script src="/static/call.js?v=1222q"></script>
-<script src="/static/tema.js?v=1222q"></script>
+<script src="/static/chat.js?v=1222r"></script>
+<script src="/static/rosto-vivo.js?v=1222r"></script>
+<script src="/static/call.js?v=1222r"></script>
+<script src="/static/tema.js?v=1222r"></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});</script>
 </body>
 </html>

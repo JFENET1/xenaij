@@ -1048,3 +1048,111 @@ async function verNovidades(silencio = false) {
 }
 setInterval(verNovidades, 45000);
 setTimeout(verNovidades, 3000);
+
+// ===================================================================
+// Xenai Hub: eventos com missões (+10 mensagens e +10 imagens cada)
+// ===================================================================
+const HUB_ATALHO = {   // botão "Fazer": leva a pessoa direto para a missão
+  "natal26-ola": () => preencher("Feliz Natal, Xenai!"),
+  "natal26-img": () => preencher("Papai Noel com suas renas voando sobre uma cidade com neve", "imagem"),
+  "natal26-ceia": () => preencher("Me passa uma receita fácil de rabanada para a ceia de Natal?"),
+  "natal26-voz": () => $("open-call").click(),
+  "natal26-video": () => preencher("Papai Noel entregando presentes numa noite de neve", "video"),
+  "ano27-meta": () => preencher("Minha meta para 2027 é "),
+  "ano27-fogos": () => preencher("Fogos de artifício coloridos sobre a praia de Copacabana na virada do ano", "imagem"),
+  "ano27-site": () => { newChat("code"); preencher("Crie um site com contagem regressiva para o Ano Novo de 2027"); },
+  "ano27-tarefa": () => abrirTarefas(),
+  "pp-msgs": () => preencher("Oi Xenai! O que você sabe fazer?"),
+  "pp-pensar": () => { if (!thinkOn) $("t-think").click(); preencher("Quanto é 15% de 240 mais o dobro de 37?"); },
+  "pp-pesquisa": () => { if (!searchOn) $("t-search").click(); preencher("Quais são as notícias de hoje?"); },
+  "pp-arquivo": () => $("file").click(),
+  "pp-site": () => { newChat("code"); preencher("Crie um site de portfólio simples e bonito"); },
+};
+function preencher(texto, modo) {
+  if (modo === "imagem" && !imageMode) $("t-image").click();
+  if (modo === "video" && !videoMode) $("t-video").click();
+  const inp = $("input");
+  inp.value = texto; inp.dispatchEvent(new Event("input")); inp.focus();
+  inp.setSelectionRange(texto.length, texto.length);
+}
+function hubQuando(ev) {
+  if (ev.sempre) return `<span class="hub-pill vivo">Sempre disponível</span>`;
+  const dia = (t) => new Date(t * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  if (ev.estado === "futuro") return `<span class="hub-pill">${icon("lock")} Começa ${dia(ev.inicio)}</span>`;
+  const resta = Math.ceil((ev.fim * 1000 - Date.now()) / 86400000);
+  return `<span class="hub-pill vivo">Ao vivo · ${resta <= 1 ? "termina hoje" : `termina em ${resta} dias`}</span>`;
+}
+function hubBadge(n) {
+  $("hub-badge").textContent = n;
+  $("hub-badge").classList.toggle("hidden", !n);
+}
+async function carregarHub() {
+  const d = await (await api("/api/hub")).json();
+  hubBadge(d.para_resgatar);
+  const box = $("hub-lista");
+  box.innerHTML = "";
+  for (const ev of d.eventos) {
+    const feitas = ev.missoes.filter((m) => m.resgatada).length;
+    const el = document.createElement("section");
+    el.className = "hub-ev" + (ev.estado === "futuro" ? " futuro" : "");
+    el.dataset.tema = ev.tema;
+    el.innerHTML = `<div class="hub-capa"><div class="hub-ico">${icon(ev.icone, "i")}</div>
+        <div class="hub-txt"><h4></h4><p></p></div>${hubQuando(ev)}</div>
+      <div class="hub-barra" title="${feitas} de ${ev.missoes.length} missões resgatadas"><i style="width:${(100 * feitas) / ev.missoes.length}%"></i></div>
+      <div class="hub-missoes"></div>`;
+    el.querySelector("h4").textContent = ev.titulo;
+    el.querySelector(".hub-txt p").textContent = `${ev.desc} ${feitas}/${ev.missoes.length} missões.`;
+    const lista = el.querySelector(".hub-missoes");
+    for (const m of ev.missoes) {
+      const li = document.createElement("div");
+      li.className = "hub-m" + (m.resgatada ? " ok" : "");
+      const barra = m.meta > 1 && !m.resgatada ? `<div class="mp"><i style="width:${(100 * m.progresso) / m.meta}%"></i></div>` : "";
+      let botao;
+      if (ev.estado === "futuro") botao = `<button class="hub-acao" disabled>${icon("lock")} Em breve</button>`;
+      else if (m.resgatada) botao = `<span class="hub-acao feito">${icon("check")} Resgatado</span>`;
+      else if (m.feita) botao = `<button class="hub-acao resgatar" data-r="${m.id}">${icon("gift")} Resgatar</button>`;
+      else botao = `<button class="hub-acao" data-f="${m.id}">Fazer${m.meta > 1 ? ` · ${m.progresso}/${m.meta}` : ""}</button>`;
+      li.innerHTML = `<div class="mi">${icon(m.resgatada ? "check" : m.icone)}</div>
+        <div class="mt"><b></b><small></small>${barra}</div>${botao}`;
+      li.querySelector("b").textContent = m.titulo;
+      li.querySelector("small").textContent = m.desc;
+      if (!m.resgatada) li.querySelector("b").insertAdjacentHTML("beforeend", ` <em class="hub-tag">+${d.premio.msgs} msgs · +${d.premio.imgs} imgs</em>`);
+      lista.appendChild(li);
+    }
+    box.appendChild(el);
+  }
+  box.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => {
+    $("hub").classList.add("hidden");
+    if (window.innerWidth < 768) toggleSidebar(false);
+    (HUB_ATALHO[b.dataset.f] || (() => $("input").focus()))();
+  });
+  box.querySelectorAll("[data-r]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api("/api/hub/resgatar", { method: "POST", body: JSON.stringify({ missao: b.dataset.r }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || "Não deu para resgatar agora.");
+      premioHub(j.premio);
+      await refreshUser();
+      await carregarHub();
+    } catch (e) { alert(e.message); b.disabled = false; }
+  });
+}
+function premioHub(p) {
+  let el = document.querySelector(".hub-premio");
+  if (!el) { el = document.createElement("div"); el.className = "hub-premio"; document.body.appendChild(el); }
+  el.innerHTML = `<b>+${p.msgs} mensagens · +${p.imgs} imagens</b><span>Missão concluída. Os créditos já estão na sua conta.</span>`;
+  el.classList.add("on");
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("on"), 2600);
+}
+$("open-hub").onclick = async () => {
+  $("hub").classList.remove("hidden");
+  if (window.innerWidth < 768) toggleSidebar(false);
+  try { await carregarHub(); } catch (_) { $("hub-lista").textContent = "Não consegui carregar os eventos agora."; }
+};
+$("close-hub").onclick = () => $("hub").classList.add("hidden");
+$("hub").addEventListener("click", (e) => { if (e.target.id === "hub") $("hub").classList.add("hidden"); });
+// avisa na barra lateral quando tem missão pronta para resgatar
+async function verHub() { try { hubBadge((await (await api("/api/hub")).json()).para_resgatar); } catch (_) {} }
+setTimeout(verHub, 3000);
+setInterval(verHub, 60000);

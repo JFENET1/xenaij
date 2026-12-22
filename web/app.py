@@ -45,6 +45,7 @@ import memoria
 import pesquisa
 import tarefas
 import video
+import hub
 import rosto
 import visao
 import voz
@@ -175,6 +176,9 @@ def init_db():
         _coluna(con, "users", "learn", "INTEGER NOT NULL DEFAULT 0")
         _coluna(con, "users", "msgs_used", "INTEGER NOT NULL DEFAULT 0")
         _coluna(con, "users", "imgs_used", "INTEGER NOT NULL DEFAULT 0")
+        _coluna(con, "users", "msgs_bonus", "INTEGER NOT NULL DEFAULT 0")   # prêmios do Xenai Hub
+        _coluna(con, "users", "imgs_bonus", "INTEGER NOT NULL DEFAULT 0")
+        hub.criar_tabela(con)
         _coluna(con, "users", "voice", "TEXT NOT NULL DEFAULT 'ava'")
         _coluna(con, "users", "voz_vel", "TEXT NOT NULL DEFAULT 'rapida'")
         _coluna(con, "messages", "extra", "TEXT")
@@ -399,10 +403,19 @@ def current_user(token):
         return None
     with db() as con:
         row = con.execute(
-            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.voice, u.voz_vel, u.memory FROM sessions s "
+            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.msgs_bonus, u.imgs_bonus, u.voice, u.voz_vel, u.memory FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
             (token, time.time())).fetchone()
     return dict(row) if row else None
+
+
+def lim_m(u):
+    """Limite de mensagens da pessoa: o padrão + o que ganhou no Xenai Hub."""
+    return LIMITE_MENSAGENS + (u["msgs_bonus"] or 0)
+
+
+def lim_i(u):
+    return LIMITE_IMAGENS + (u["imgs_bonus"] or 0)
 
 
 def require_user(token):
@@ -420,8 +433,8 @@ def public_user(u):
         "voices": [{"id": k, "nome": v["nome"], "desc": v["desc"]} for k, v in voz.VOZES.items()],
         "voz_vel": u["voz_vel"] if u["voz_vel"] in voz.VELOCIDADES else "rapida",
         "credits": {
-            "msgs_left": max(0, LIMITE_MENSAGENS - u["msgs_used"]), "msgs_limit": LIMITE_MENSAGENS,
-            "imgs_left": max(0, LIMITE_IMAGENS - u["imgs_used"]), "imgs_limit": LIMITE_IMAGENS,
+            "msgs_left": max(0, lim_m(u) - u["msgs_used"]), "msgs_limit": lim_m(u),
+            "imgs_left": max(0, lim_i(u) - u["imgs_used"]), "imgs_limit": lim_i(u),
         },
     }
 
@@ -977,14 +990,14 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
     v_segundos = min(VIDEO_DURACOES, key=lambda d: abs(d - (data.video_segundos or 30)))
     custo_video = video.cenas_para(v_segundos)          # 1 crédito de imagem por cena
     if quer_video:
-        if u["imgs_used"] + custo_video > LIMITE_IMAGENS:
+        if u["imgs_used"] + custo_video > lim_i(u):
             raise HTTPException(402, f"Esse vídeo usa {custo_video} créditos de imagem e você tem "
-                                     f"{max(0, LIMITE_IMAGENS - u['imgs_used'])}. Escolha uma duração menor.")
+                                     f"{max(0, lim_i(u) - u['imgs_used'])}. Escolha uma duração menor.")
     elif quer_imagem:
-        if u["imgs_used"] >= LIMITE_IMAGENS:
-            raise HTTPException(402, f"Você usou todos os seus {LIMITE_IMAGENS} créditos de imagem.")
-    elif u["msgs_used"] >= LIMITE_MENSAGENS:
-        raise HTTPException(402, f"Você usou todas as suas {LIMITE_MENSAGENS} mensagens.")
+        if u["imgs_used"] >= lim_i(u):
+            raise HTTPException(402, f"Você usou todos os seus {lim_i(u)} créditos de imagem.")
+    elif u["msgs_used"] >= lim_m(u):
+        raise HTTPException(402, f"Você usou todas as suas {lim_m(u)} mensagens.")
 
     with db() as con:
         conv = own_conversation(con, cid, u["id"])
@@ -1388,14 +1401,14 @@ def executar_tarefa(t):
             cid = con.execute("INSERT INTO conversations (user_id, title, updated_at, mode) VALUES (?, ?, ?, 'chat')",
                               (u["id"], ("Tarefa: " + t["titulo"])[:40], time.time())).lastrowid
             con.execute("UPDATE tarefas SET conversation_id = ? WHERE id = ?", (cid, t["id"]))
-        sem_credito = u["msgs_used"] >= LIMITE_MENSAGENS
+        sem_credito = u["msgs_used"] >= lim_m(u)
     lembrete = t["prompt"].startswith("Lembrete que o usuário pediu")
     if lembrete:   # lembrete simples: mensagem clara e certa (não gasta crédito)
         hora = tarefas.local(time.time(), t["tz"]).strftime("%H:%M")
         resp = (f"Lembrete das {hora}: **{t['titulo']}**.\n\nEstá na hora! Se quiser que eu lembre de novo, "
                 "é só pedir, por exemplo: \"me lembra daqui a 30 minutos\".")
     elif sem_credito:
-        resp = f"Não consegui fazer esta tarefa porque você usou todas as suas {LIMITE_MENSAGENS} mensagens."
+        resp = f"Não consegui fazer esta tarefa porque você usou todas as suas {lim_m(u)} mensagens."
     else:
         for _ in range(120):
             if brain.pronto:
@@ -1603,6 +1616,30 @@ def ver_imagem(dados: bytes, fonte: str) -> str:
     return "\n".join(partes)
 
 
+# ---------- Xenai Hub: eventos e missões
+
+@app.get("/api/hub")
+def hub_listar(xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        return hub.listar(con, u["id"])
+
+
+class Resgate(BaseModel):
+    missao: str
+
+
+@app.post("/api/hub/resgatar")
+def hub_resgatar(dados: Resgate, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        erro = hub.resgatar(con, u["id"], dados.missao)
+        if erro:
+            raise HTTPException(400, erro)
+    return {"ok": True, "premio": {"msgs": hub.PREMIO_MSGS, "imgs": hub.PREMIO_IMGS},
+            "credits": public_user(require_user(xenai_session))["credits"]}
+
+
 @app.post("/api/call/rosto")
 async def call_rosto(genero: str = Form("mulher"), novo: bool = Form(False),
                      xenai_session: str | None = Cookie(None)):
@@ -1622,8 +1659,8 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
                imagem: UploadFile | None = File(None), fonte: str = Form(""),
                xenai_session: str | None = Cookie(None)):
     u = require_user(xenai_session)
-    if u["msgs_used"] >= LIMITE_MENSAGENS:
-        raise HTTPException(402, f"Você usou todas as suas {LIMITE_MENSAGENS} mensagens.")
+    if u["msgs_used"] >= lim_m(u):
+        raise HTTPException(402, f"Você usou todas as suas {lim_m(u)} mensagens.")
     dados = await audio.read()
     if len(dados) > 10 * 1024 * 1024:
         raise HTTPException(413, "Áudio muito longo.")
