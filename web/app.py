@@ -490,6 +490,31 @@ def meus_sites(xenai_session: str | None = Cookie(None)):
     return [dict(r) for r in rows]
 
 
+TEMA_BASE = """<style id="xena-tema">
+:root{--a:#facc15;--bg:#0f0f10;--card:#1a1a1c;--tx:#f2f2f2;--mu:#a1a1aa}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);line-height:1.6}
+header,nav{padding:28px 6vw;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid #26262a}
+h1{font-size:clamp(32px,5vw,56px);margin:0;letter-spacing:-.5px}h1,h2{color:var(--tx)}h2{font-size:28px;margin:40px 0 16px}
+h3{margin:0 0 6px;color:var(--a)}main,section{padding:24px 6vw}p{color:var(--mu);margin:0 0 12px}
+section>div,main>div,article,.card,li{background:var(--card);border:1px solid #2a2a2e;border-radius:16px;padding:20px;margin:0 0 16px}
+ul{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+button,.btn,a.button,input[type=submit]{background:var(--a);color:#1a1300;border:0;border-radius:12px;padding:12px 22px;font-weight:700;font-size:15px;cursor:pointer;transition:transform .15s}
+button:hover,.btn:hover{transform:translateY(-2px)}a{color:var(--a)}
+input,textarea,select{width:100%;max-width:480px;padding:12px 14px;border-radius:10px;border:1px solid #333;background:#141416;color:var(--tx);margin:6px 0 12px}
+img{max-width:100%;border-radius:14px}footer{padding:32px 6vw;color:var(--mu);border-top:1px solid #26262a;margin-top:40px}
+</style>"""
+
+
+def aplicar_tema(html):
+    """Se o site veio quase sem CSS, aplica um tema moderno da Xena Code."""
+    css = " ".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S | re.I))
+    if len(css.strip()) >= 300:
+        return html
+    if re.search(r"</head>", html, re.I):
+        return re.sub(r"</head>", TEMA_BASE + "</head>", html, count=1, flags=re.I)
+    return TEMA_BASE + html
+
+
 def extrair_html(texto):
     m = re.search(r"```(?:html)?\s*(<!DOCTYPE.*?|<html.*?)```", texto, re.S | re.I)
     if m:
@@ -666,6 +691,7 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
         if modo == "code":
             html = extrair_html(resposta)
             if html:
+                html = aplicar_tema(html)
                 with db() as con:
                     slug = conv["site_slug"]
                     titulo = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
