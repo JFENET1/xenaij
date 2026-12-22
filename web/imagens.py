@@ -18,6 +18,8 @@ def _carregar():
     global _pipe
     if _pipe is None:
         import torch
+        if not hasattr(torch.jit, "script"):   # torch >= 2.16 removeu o TorchScript; o diffusers ainda o cita
+            torch.jit.script = lambda fn=None, *a, **k: fn
         from diffusers import AutoPipelineForText2Image
         _pipe = AutoPipelineForText2Image.from_pretrained(MODELO, torch_dtype=torch.float32, variant="fp16")
         _pipe.set_progress_bar_config(disable=True)

@@ -7,6 +7,7 @@ let currentMode = "chat";      // "chat" | "code"
 let busy = false;
 let pending = [];               // anexos prontos para enviar
 let imageMode = false;
+let videoMode = false;
 let searchOn = false;
 
 const SUGGESTIONS = {
@@ -44,6 +45,8 @@ function safeUrl(u) {
 function inline(s) {
   return s
     .replace(/!\[([^\]]*)\]\((\/media\/[0-9a-f]{32}\.png)\)/g, (m, alt, u) => `<img class="gen" src="${u}" alt="${alt}">`)
+    .replace(/!\[[^\]]*\]\((\/media\/videos\/[0-9a-f]{32}\.mp4)\)/g, (m, u) =>
+      `<video class="gen-video" src="${u}" controls playsinline preload="metadata"></video>`)
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => {
       const url = safeUrl(u.replace(/&amp;/g, "&"));
       return `<a href="${url}" target="_blank" rel="noopener">${t}</a>`;
@@ -57,8 +60,15 @@ function renderMarkdown(text) {
   let html = "";
   parts.forEach((part, i) => {
     if (i % 2 === 1) {
-      const code = part.replace(/^[a-zA-Z0-9]*\n/, "");
-      html += `<pre><code>${esc(code)}</code></pre>`;
+      const m = part.match(/^([\w+#.-]*)[ \t]*\n/);
+      const lang = (m ? m[1] : "").toLowerCase() || (/<!DOCTYPE|<html/i.test(part) ? "html" : "");
+      const code = m ? part.slice(m[0].length) : part;
+      const podeVer = ["html", "python", "py", "javascript", "js", "svg"].includes(lang);
+      html += `<div class="codebox" data-lang="${esc(lang)}"><div class="code-head"><span>${esc(lang || "código")}</span>
+        <button data-act="copy" title="Copiar">${icon("copy")}<span>Copiar</span></button>
+        <button data-act="dl" title="Baixar arquivo">${icon("download")}<span>Baixar</span></button>
+        ${podeVer ? `<button class="run" data-act="run" title="Visualizar o resultado">${icon(lang.startsWith("py") ? "play" : "eye")}<span>${lang.startsWith("py") ? "Rodar" : "Visualizar"}</span></button>` : ""}
+        </div><pre><code>${esc(code)}</code></pre></div>`;
       return;
     }
     for (const b of esc(part).split(/\n{2,}/)) {
@@ -77,12 +87,25 @@ function renderMarkdown(text) {
   });
   return html;
 }
+const EXT_COR = { py: "py", html: "html", js: "js", css: "css" };
+function tamanho(b) { return b > 1024 * 1024 ? (b / 1048576).toFixed(1) + " MB" : b > 1024 ? Math.round(b / 1024) + " KB" : b + " B"; }
 function renderExtra(extra) {
   let html = "";
   if (extra && extra.site) {
     const url = `${location.origin}/s/${extra.site}`;
     html += `<a class="site-card" href="/s/${extra.site}" target="_blank" rel="noopener">
-      ${icon("link", "i")}<div><b>Site publicado</b><br><span style="font-size:13px">${esc(url)}</span></div></a>`;
+      ${icon("link", "i")}<div><b>Site publicado</b><br><span style="font-size:13px">${esc(url)}</span></div></a>
+      <div class="site-actions">
+        <button class="btn ghost" data-site-view="${esc(extra.site)}">${icon("eye")}<span>Visualizar aqui</span></button>
+        <a class="btn ghost" href="/api/sites/${esc(extra.site)}/zip" download>${icon("download")}<span>Baixar arquivos (.zip)</span></a>
+      </div>`;
+  }
+  if (extra && extra.files && extra.files.length) {
+    html += `<div class="files">${extra.files.map((f) => `
+      <a class="file-card" href="${safeUrl(f.url)}" download="${esc(f.nome)}">
+        <span class="fi">${esc((f.ling || "txt").slice(0, 4))}</span>
+        <span class="meta"><b>${esc(f.nome)}</b><small>${tamanho(f.bytes || 0)} · toque para baixar</small></span>
+        <span class="dl">${icon("download", "i")}</span></a>`).join("")}</div>`;
   }
   if (extra && extra.sources && extra.sources.length) {
     html += `<div class="sources">${extra.sources.map((s) =>
@@ -106,15 +129,31 @@ function thread() {
   }
   return t;
 }
+const KIND_ICON = { video: "video", audio: "audio", conversa: "forward", imagem: "image" };
 function attachmentsHtml(list) {
   if (!list || !list.length) return "";
   return `<div class="attach-row">${list.map((a) =>
     a.kind === "imagem" && a.url
       ? `<img class="thumb" src="${a.url}" alt="${esc(a.name)}">`
-      : `<span class="chip">${icon("file")}<span>${esc(a.name)}</span></span>`
+      : a.kind === "video" && a.url
+        ? `<video src="${a.url}" ${a.poster ? `poster="${a.poster}"` : ""} controls playsinline preload="none"></video>`
+        : `<span class="chip"><span class="k">${icon(KIND_ICON[a.kind] || "file")}</span><span>${esc(a.name)}</span></span>`
   ).join("")}</div>`;
 }
-function addMessage(role, text, extra = {}) {
+function msgActions(el, role) {
+  const acts = document.createElement("div");
+  acts.className = "msg-acts";
+  acts.innerHTML = (role === "assistant" ? `<button data-mact="copy" title="Copiar">${icon("copy")}</button>` : "")
+    + `<button data-mact="fwd" title="Encaminhar">${icon("forward")}</button>`;
+  (role === "assistant" ? el.querySelector(".content") : el).appendChild(acts);
+}
+function setIdx(el, idx) {
+  if (idx == null || el.dataset.idx) return;
+  el.dataset.idx = idx;
+  msgActions(el, el.classList.contains("user") ? "user" : "assistant");
+}
+function nextIdx() { return thread().querySelectorAll(".msg[data-idx]").length; }
+function addMessage(role, text, extra = {}, idx = null) {
   const el = document.createElement("div");
   el.className = `msg ${role}`;
   if (role === "user") {
@@ -130,6 +169,7 @@ function addMessage(role, text, extra = {}) {
     el.querySelector(".content").innerHTML = text ? renderMarkdown(stripSiteLine(text)) + renderExtra(extra) : "";
   }
   thread().appendChild(el);
+  setIdx(el, idx);
   scrollDown();
   return el;
 }
@@ -159,15 +199,20 @@ function setMode(mode) {
   $("mode-badge").classList.toggle("hidden", !code);
   $("t-code").classList.toggle("on", code);
   $("t-image").classList.toggle("hidden", code);
+  $("t-video").classList.toggle("hidden", code);
   $("t-search").classList.toggle("hidden", code);
-  if (code) { imageMode = false; searchOn = false; updateTools(); }
-  $("input").placeholder = code ? "Descreva o site que você quer criar" : "Pergunte alguma coisa para a Xenai";
+  if (code) { imageMode = false; videoMode = false; searchOn = false; updateTools(); }
+  $("input").placeholder = code ? "Descreva o site que você quer criar" : "Pergunte para a Xenai";
 }
 function updateTools() {
   $("t-image").classList.toggle("on", imageMode);
+  $("t-video").classList.toggle("on", videoMode);
   $("t-search").classList.toggle("on", searchOn);
   if (currentMode !== "code") {
-    $("input").placeholder = imageMode ? "Descreva a imagem que você quer gerar" : "Pergunte alguma coisa para a Xenai";
+    $("input").placeholder = imageMode ? "Descreva a imagem que você quer gerar"
+      : videoMode ? "Descreva o vídeo (ex.: a história de um robô que aprende a pintar)"
+      : pending.some((a) => a.kind === "conversa") ? "Diga o que fazer com isso, ou só envie para ela continuar"
+      : "Pergunte para a Xenai";
   }
 }
 
@@ -180,6 +225,7 @@ function applyUser(u) {
   $("s-name").textContent = u.name;
   $("s-email").textContent = u.email;
   $("learn").checked = u.learn;
+  $("memory").checked = u.memory;
   const c = u.credits;
   $("c-msgs").textContent = c.msgs_left;
   $("c-imgs").textContent = c.imgs_left;
@@ -229,7 +275,7 @@ async function openConversation(id) {
   setMode(data.mode);
   $("messages").innerHTML = "";
   if (!data.messages.length) showWelcome();
-  for (const m of data.messages) addMessage(m.role, m.content, m.extra || {});
+  data.messages.forEach((m, i) => addMessage(m.role, m.content, m.extra || {}, i));
   loadConversations();
   if (window.innerWidth < 768) toggleSidebar(false);
 }
@@ -249,13 +295,16 @@ function renderPending() {
   const box = $("pending");
   box.classList.toggle("hidden", !pending.length);
   box.innerHTML = pending.map((a, i) =>
-    `<span class="chip">${a.url ? `<img src="${a.url}" alt="">` : icon("file")}<span>${esc(a.name)}</span>
+    `<span class="chip">${(a.poster || (a.kind === "imagem" && a.url)) ? `<img src="${a.poster || a.url}" alt="">`
+      : a.kind === "loading" ? '<div class="spinner"></div>' : `<span class="k">${icon(KIND_ICON[a.kind] || "file")}</span>`}<span>${esc(a.name)}</span>
      <button type="button" data-i="${i}" title="Remover">${icon("x")}</button></span>`).join("");
   box.querySelectorAll("button").forEach((b) => b.onclick = () => { pending.splice(+b.dataset.i, 1); renderPending(); updateSend(); });
+  updateTools();
 }
 async function uploadFiles(files) {
   for (const f of files) {
-    const tmp = { name: `Enviando ${f.name}...`, kind: "loading" };
+    const ehVideo = /^video\//.test(f.type) || /\.(mp4|mov|webm|mkv|3gp|m4v)$/i.test(f.name);
+    const tmp = { name: ehVideo ? `Analisando o vídeo ${f.name}...` : `Enviando ${f.name}...`, kind: "loading" };
     pending.push(tmp); renderPending();
     try {
       const fd = new FormData();
@@ -289,7 +338,8 @@ async function send() {
       currentId = (await r.json()).id;
     }
     if ($("messages").querySelector(".welcome")) $("messages").innerHTML = "";
-    addMessage("user", text, { attachments });
+    const base = nextIdx();
+    addMessage("user", text, { attachments }, base);
     const el = addMessage("assistant", "");
     const content = el.querySelector(".content");
     const setStatus = (s) => { content.innerHTML = `<div class="status"><div class="spinner"></div><span class="shine">${esc(s)}</span></div>`; };
@@ -299,10 +349,10 @@ async function send() {
       method: "POST",
       body: JSON.stringify({
         message: text, attachments: attachments.map((a) => a.id), mode: currentMode,
-        search: searchOn ? "on" : "auto", image: imageMode,
+        search: searchOn ? "on" : "auto", image: imageMode, video: videoMode,
       }),
     });
-    imageMode = false; updateTools();
+    imageMode = false; videoMode = false; updateTools();
     loadConversations();
     const reader = r.body.getReader();
     const dec = new TextDecoder();
@@ -326,6 +376,7 @@ async function send() {
     let extra = {};
     try { extra = extraJson ? JSON.parse(extraJson) : {}; } catch { /* ignora */ }
     content.innerHTML = renderMarkdown(stripSiteLine(visible || "(sem resposta)")) + renderExtra(extra);
+    setIdx(el, base + 1);
     scrollDown();
     loadConversations();
   } catch (err) {
@@ -340,8 +391,31 @@ async function send() {
 }
 
 // ---------- configurações ----------
+async function renderMemorias() {
+  const box = $("mem-list");
+  if (!me.memory) { box.innerHTML = ""; return; }
+  const d = await (await api("/api/memorias")).json();
+  box.innerHTML = d.fatos.map((f) => `<div class="mem-item"><span>${esc(f.texto)}</span>
+      <button data-mem="${f.id}" title="Esquecer">${icon("x")}</button></div>`).join("")
+    + `<div class="mem-foot"><span>${d.fatos.length} lembranças · ${d.conversas_lembradas} conversas resumidas</span>
+       ${d.fatos.length || d.conversas_lembradas ? '<button data-mem="all">Apagar memória</button>' : ""}</div>`;
+}
+$("mem-list").onclick = async (e) => {
+  const b = e.target.closest("[data-mem]");
+  if (!b) return;
+  if (b.dataset.mem === "all") {
+    if (!confirm("Apagar tudo o que a Xenai lembra de você?")) return;
+    await api("/api/memorias", { method: "DELETE" });
+  } else await api(`/api/memorias/${b.dataset.mem}`, { method: "DELETE" });
+  renderMemorias();
+};
+$("memory").onchange = async (e) => {
+  applyUser(await (await api("/api/me", { method: "PATCH", body: JSON.stringify({ memory: e.target.checked }) })).json());
+  renderMemorias();
+};
 async function openSettings() {
   await refreshUser();
+  renderMemorias();
   renderVozes();
   renderFx();
   $("settings").classList.remove("hidden");
@@ -442,8 +516,9 @@ $("close-side").onclick = () => toggleSidebar(false);
 $("open-side").onclick = () => toggleSidebar(true);
 $("t-attach").onclick = () => $("file").click();
 $("file").onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ""; };
-$("t-image").onclick = () => { imageMode = !imageMode; if (imageMode) searchOn = false; updateTools(); $("input").focus(); };
-$("t-search").onclick = () => { searchOn = !searchOn; if (searchOn) imageMode = false; updateTools(); $("input").focus(); };
+$("t-image").onclick = () => { imageMode = !imageMode; if (imageMode) { searchOn = false; videoMode = false; } updateTools(); $("input").focus(); };
+$("t-video").onclick = () => { videoMode = !videoMode; if (videoMode) { searchOn = false; imageMode = false; } updateTools(); $("input").focus(); };
+$("t-search").onclick = () => { searchOn = !searchOn; if (searchOn) { imageMode = false; videoMode = false; } updateTools(); $("input").focus(); };
 $("t-code").onclick = () => {
   const target = currentMode === "code" ? "chat" : "code";
   if (currentId) newChat(target); else { setMode(target); showWelcome(); }
@@ -482,3 +557,195 @@ document.addEventListener("paste", (e) => {
     });
   }, { passive: true });
 })();
+
+
+// ---------- ações nas mensagens e nos blocos de código ----------
+const EXT = { python: "py", py: "py", html: "html", javascript: "js", js: "js", css: "css", json: "json", csv: "csv",
+  sql: "sql", bash: "sh", sh: "sh", java: "java", c: "c", cpp: "cpp", typescript: "ts", ts: "ts", md: "md",
+  markdown: "md", svg: "svg", php: "php", go: "go", rust: "rs", kotlin: "kt", xml: "xml", yaml: "yml" };
+function baixarTexto(nome, texto) {
+  if (window.XenaiNativo) {   // no app Android, salva direto na pasta Downloads
+    const b64 = btoa(unescape(encodeURIComponent(texto)));
+    if (XenaiNativo.salvarArquivo(nome, b64)) return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([texto], { type: "application/octet-stream" }));
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function feito(btn, txt = "Copiado") {
+  const old = btn.innerHTML;
+  btn.innerHTML = icon("check") + (btn.querySelector("span") ? `<span>${txt}</span>` : "");
+  setTimeout(() => (btn.innerHTML = old), 1400);
+}
+$("messages").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (b) {
+    const box = b.closest(".codebox");
+    const code = box.querySelector("code").textContent;
+    const lang = box.dataset.lang;
+    if (b.dataset.act === "copy") { navigator.clipboard?.writeText(code); feito(b); }
+    if (b.dataset.act === "dl") {
+      const ext = EXT[lang] || "txt";
+      const nomes = { py: "script.py", html: "index.html", js: "script.js", css: "style.css" };
+      baixarTexto(nomes[ext] || `arquivo.${ext}`, code); feito(b, "Baixado");
+    }
+    if (b.dataset.act === "run") abrirPreview(lang, code);
+    return;
+  }
+  const sv = e.target.closest("[data-site-view]");
+  if (sv) { abrirPreview("site", sv.dataset.siteView); return; }
+  const ma = e.target.closest("[data-mact]");
+  if (ma) {
+    const msg = ma.closest(".msg");
+    if (ma.dataset.mact === "copy") {
+      const c = msg.querySelector(".content").cloneNode(true);
+      c.querySelectorAll(".msg-acts, .code-head, .site-actions").forEach((x) => x.remove());
+      navigator.clipboard?.writeText(c.innerText.trim()); feito(ma);
+    }
+    if (ma.dataset.mact === "fwd") abrirEncaminhar(currentId, [+msg.dataset.idx]);
+  }
+});
+
+// ---------- encaminhar conversa / mensagem (com imagens, vídeos e arquivos) ----------
+let fwdOrigem = null;
+async function abrirEncaminhar(cid, indices) {
+  if (!cid) return;
+  fwdOrigem = { cid, indices };
+  $("fwd-what").textContent = indices ? "A mensagem (e as imagens, vídeos ou arquivos dela) vai junto para a Xenai continuar."
+    : "A conversa inteira (com imagens, vídeos e arquivos) vai junto para a Xenai continuar de onde parou.";
+  const list = await (await api("/api/conversations")).json();
+  $("fwd-list").innerHTML = `<button class="new" data-to="new">${icon("plus")}<span>Nova conversa</span></button>
+    <button class="new" data-to="code">${icon("code")}<span>Nova no Xena Code</span></button>`
+    + list.map((c) => `<button data-to="${c.id}">${icon(c.mode === "code" ? "code" : "chat")}<span>${esc(c.title)}</span></button>`).join("");
+  $("fwd").classList.remove("hidden");
+}
+$("close-fwd").onclick = () => $("fwd").classList.add("hidden");
+$("fwd").onclick = (e) => { if (e.target.id === "fwd") $("fwd").classList.add("hidden"); };
+$("fwd-list").onclick = async (e) => {
+  const b = e.target.closest("[data-to]");
+  if (!b || !fwdOrigem || busy) return;
+  b.innerHTML = '<div class="spinner"></div><span>Encaminhando...</span>';
+  try {
+    const itens = await (await api("/api/forward", { method: "POST", body: JSON.stringify(fwdOrigem) })).json();
+    $("fwd").classList.add("hidden");
+    const to = b.dataset.to;
+    if (to === "new") newChat("chat");
+    else if (to === "code") newChat("code");
+    else await openConversation(+to);
+    pending = itens; renderPending(); updateSend();
+    $("input").focus();
+  } catch (err) { alert(err.message); $("fwd").classList.add("hidden"); }
+};
+
+// ---------- visualizar código (HTML, JavaScript, SVG e Python) ----------
+let pvAtual = null, pvLog = "";
+const CAPTURA = `<script>(function(){var out=[];function env(){try{parent.postMessage({xenaiPreview:1,log:out.join("\\n").slice(-6000)},"*")}catch(e){}}
+window.addEventListener("error",function(e){out.push("Erro: "+e.message+(e.lineno?" (linha "+e.lineno+")":""));env()});
+["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){out.push(Array.prototype.map.call(arguments,function(a){try{return typeof a==="object"?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(" "));env();o.apply(console,arguments)}});
+window.addEventListener("load",env)})()<\/script>`;
+function paginaPython(code) {
+  const js = JSON.stringify(code).replace(/</g, "\\u003c");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#0f0f10;color:#e8e8e8}
+#st{padding:10px 14px;color:#facc15;border-bottom:1px solid #26262a;font-family:system-ui,sans-serif}
+pre{margin:0;padding:14px;white-space:pre-wrap;word-break:break-word}.e{color:#f87171}img{max-width:100%;background:#fff;display:block;margin:10px 14px}</style></head>
+<body><div id="st">Carregando o Python (a primeira vez demora alguns segundos)...</div><pre id="out"></pre><div id="plots"></div>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"><\/script>
+<script>
+const code=${js};const out=document.getElementById("out"),st=document.getElementById("st");let log="";
+function add(t,err){log+=t+"\\n";const s=document.createElement("span");if(err)s.className="e";s.textContent=t+"\\n";out.appendChild(s);env()}
+function env(){parent.postMessage({xenaiPreview:1,log:log.slice(-6000)},"*")}
+window.mostrarGrafico=function(b64){const i=document.createElement("img");i.src="data:image/png;base64,"+b64;document.getElementById("plots").appendChild(i);log+="[gráfico gerado]\\n";env()};
+(async()=>{try{if(typeof loadPyodide==="undefined")throw new Error("Não consegui carregar o Python. Verifique a internet.");
+const py=await loadPyodide({stdout:t=>add(t),stderr:t=>add(t,true)});st.textContent="Rodando...";
+await py.loadPackagesFromImports(code);
+py.runPython("import builtins, js\\nbuiltins.input = lambda p='': (js.prompt(str(p)) or '')");
+if(/matplotlib|pyplot/.test(code)){py.runPython("import matplotlib\\nmatplotlib.use('Agg')\\nimport matplotlib.pyplot as plt, io, base64, js\\ndef _show(*a, **k):\\n    b=io.BytesIO(); plt.savefig(b, format='png', bbox_inches='tight'); plt.close('all'); js.mostrarGrafico(base64.b64encode(b.getvalue()).decode())\\nplt.show=_show")}
+await py.runPythonAsync(code);
+if(/matplotlib|pyplot/.test(code))py.runPython("import matplotlib.pyplot as plt\\nif plt.get_fignums(): plt.show()");
+st.textContent=log.trim()?"Concluído":"Concluído (o código não imprimiu nada)";}
+catch(e){add(String(e.message||e).split("\\n").slice(-6).join("\\n"),true);st.textContent="O código deu erro";}env()})();
+<\/script></body></html>`;
+}
+function abrirPreview(lang, code) {
+  pvAtual = { lang, code }; pvLog = "";
+  const f = $("pv-frame");
+  f.removeAttribute("src"); f.removeAttribute("srcdoc");
+  $("pv-send").classList.toggle("hidden", lang === "site");
+  if (lang === "site") {
+    $("pv-title").textContent = "Site publicado";
+    f.src = `/s/${code}`;
+  } else if (lang.startsWith("py")) {
+    $("pv-title").textContent = "Python";
+    f.srcdoc = paginaPython(code);
+  } else if (lang === "javascript" || lang === "js") {
+    $("pv-title").textContent = "JavaScript";
+    f.srcdoc = `<!doctype html><meta charset="utf-8"><style>body{margin:0;font:14px ui-monospace,monospace;background:#0f0f10;color:#e8e8e8}pre{padding:14px;white-space:pre-wrap}</style><pre id="o"></pre>${CAPTURA}
+<script>(function(){var o=document.getElementById("o"),l=console.log;console.log=function(){o.textContent+=Array.prototype.join.call(arguments," ")+"\\n";l.apply(console,arguments)}})()<\/script><script>${code.replace(/<\/script/gi, "<\\/script")}<\/script>`;
+  } else {
+    $("pv-title").textContent = lang === "svg" ? "SVG" : "Visualização do HTML";
+    f.srcdoc = /<head[^>]*>/i.test(code) ? code.replace(/<head[^>]*>/i, (m) => m + CAPTURA) : CAPTURA + code;
+  }
+  $("preview").classList.remove("hidden");
+}
+addEventListener("message", (e) => {
+  if (e.source === $("pv-frame").contentWindow && e.data && e.data.xenaiPreview) pvLog = e.data.log || "";
+});
+function fecharPreview() { $("preview").classList.add("hidden"); $("pv-frame").removeAttribute("srcdoc"); $("pv-frame").removeAttribute("src"); }
+$("close-preview").onclick = fecharPreview;
+$("pv-rerun").onclick = () => pvAtual && abrirPreview(pvAtual.lang, pvAtual.code);
+$("pv-send").onclick = () => {
+  const res = pvLog.trim();
+  $("input").value = res
+    ? `Rodei o código e o resultado foi este:\n\`\`\`\n${res}\n\`\`\`\n${/erro|error|traceback/i.test(res) ? "Pode corrigir?" : "O que acha?"}`
+    : "Rodei o código e ele não mostrou nenhuma saída nem erro.";
+  fecharPreview(); autoGrow(); updateSend(); $("input").focus();
+};
+
+// ---------- encaminhar conversa pela lista lateral
+let convCache = [];
+const _loadConv = loadConversations;
+loadConversations = async function () {
+  await _loadConv();
+  convCache = await (await api("/api/conversations")).json();
+  $("conv-list").querySelectorAll(".conv").forEach((el) => {
+    if (el.querySelector("[data-fwdconv]")) return;
+    const b = document.createElement("button");
+    b.title = "Encaminhar conversa"; b.dataset.fwdconv = "1"; b.innerHTML = icon("forward");
+    el.querySelector(".acts").prepend(b);
+  });
+};
+$("conv-list").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-fwdconv]");
+  if (!b) return;
+  e.stopPropagation();
+  const idx = [...$("conv-list").children].indexOf(b.closest(".conv"));
+  if (convCache[idx]) abrirEncaminhar(convCache[idx].id, null);
+}, true);
+
+// ---------- arquivos encaminhados de outros apps (app Android: "Compartilhar > Xenai")
+// O app entrega os arquivos em pedaços, só para esta página (nunca para as visualizações de código).
+let shareRecebendo = null;
+window.xenaiShareInicio = (info) => {
+  shareRecebendo = { info, partes: (info.itens || []).map(() => []) };
+  if (!busy) newChat("chat");
+  if (info.texto) { $("input").value = info.texto; autoGrow(); updateSend(); }
+  if ((info.itens || []).length) { pending.push({ name: "Recebendo do outro app...", kind: "loading", share: 1 }); renderPending(); }
+};
+window.xenaiSharePedaco = (i, b64) => {
+  if (!shareRecebendo) return;
+  const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+  shareRecebendo.partes[i].push(u8);
+};
+window.xenaiShareFim = async () => {
+  if (!shareRecebendo) return;
+  const { info, partes } = shareRecebendo;
+  shareRecebendo = null;
+  pending = pending.filter((a) => !a.share); renderPending();
+  const files = (info.itens || []).map((it, k) => new File(partes[k], it.nome, { type: it.tipo }));
+  if (files.length) await uploadFiles(files);
+  updateSend();
+};

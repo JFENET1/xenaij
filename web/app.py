@@ -25,6 +25,8 @@ import sqlite3
 import threading
 import time
 import uuid
+import zipfile
+from io import BytesIO
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -35,13 +37,17 @@ from pydantic import BaseModel
 
 import arquivos
 import imagens
+import memoria
 import pesquisa
+import video
+import visao
 import voz
 from privacidade import FiltroStream, remover_dados_pessoais
 
 BASE = Path(__file__).parent
 DB_PATH = os.environ.get("XENAI_DB", str(BASE / "xenai.db"))
 MODEL_PATH = os.environ.get("XENAI_MODEL", str(BASE.parent / "qwen" / "xenai-chat"))
+GGUF_PATH = os.environ.get("XENAI_GGUF", str(BASE.parent / "qwen" / "gguf" / "xenai-q8_0.gguf"))
 MEDIA = imagens.PASTA
 UPLOADS = MEDIA / "uploads"
 UPLOADS.mkdir(parents=True, exist_ok=True)
@@ -49,6 +55,9 @@ UPLOADS.mkdir(parents=True, exist_ok=True)
 SESSION_DAYS = 30
 LIMITE_MENSAGENS = 401
 LIMITE_IMAGENS = 230
+CENAS_VIDEO = 4            # um vídeo usa 4 créditos de imagem (uma imagem por cena)
+ARQUIVOS = MEDIA / "arquivos"
+ARQUIVOS.mkdir(parents=True, exist_ok=True)
 
 SYSTEM_CHAT = ("Você é a Xenai, uma assistente de inteligência artificial que fala português do Brasil. "
                "Responda de forma clara, correta, simpática e objetiva. Se não souber algo, diga que não sabe. "
@@ -59,6 +68,10 @@ SYSTEM_CODE = ("Você é a Xena Code, o modo programadora da Xenai. Você cria s
                "dentro de um bloco ```html ... ```. O site deve ser bonito, moderno e responsivo. "
                "Se o usuário pedir alterações, devolva o arquivo HTML completo já alterado.")
 
+RE_VIDEO = re.compile(
+    r"\b(ger[ea]r?|cri[ea]r?|fa[çz]a|fazer|produz[ai]r?|mont[ea]r?|quero|me d[êe]|edit[ea]r?)\b"
+    r"[^.?!]{0,40}\b(v[íi]deos?|clipes?|anima[çc][ãa]o|curta[- ]metragem|reels?|tiktok)\b",
+    re.IGNORECASE)
 RE_IMAGEM = re.compile(
     r"\b(ger[ea]r?|cri[ea]r?|desenh[ea]r?|fa[çz]a|fazer|produz[ai]r?|mostr[ea]r?|quero|me d[êe])\b"
     r"[^.?!]{0,40}\b(imagem|imagens|foto|fotos|figura|desenho|ilustra[çc][ãa]o|arte|wallpaper|papel de parede|pintura)\b",
@@ -139,6 +152,12 @@ def init_db():
         _coluna(con, "messages", "extra", "TEXT")
         _coluna(con, "conversations", "mode", "TEXT NOT NULL DEFAULT 'chat'")
         _coluna(con, "conversations", "site_slug", "TEXT")
+        _coluna(con, "conversations", "resumo", "TEXT")
+        _coluna(con, "conversations", "resumo_n", "INTEGER")
+        _coluna(con, "users", "memory", "INTEGER NOT NULL DEFAULT 1")
+        _coluna(con, "uploads", "poster", "TEXT")
+        memoria.criar_tabelas(con)
+        memoria.reindexar_tudo(con)
 
 
 def hash_password(pw: str) -> str:
@@ -159,37 +178,79 @@ def check_password(pw: str, stored: str) -> bool:
 # ------------------------------------------------------------------ modelo de linguagem
 
 class Brain:
-    """Carrega a Xenai e gera respostas (uma por vez na CPU)."""
+    """Carrega a Xenai e gera respostas (uma por vez na CPU).
 
-    def __init__(self, path):
+    Usa o llama.cpp (modelo GGUF quantizado em 8 bits), que na CPU é dezenas de vezes mais rápido
+    que o PyTorch. Se o arquivo GGUF não existir, cai para o transformers.
+    """
+
+    def __init__(self, path, gguf):
         self.path = path
-        self.model = self.tok = None
+        self.gguf = gguf
+        self.model = self.tok = self.llm = None
         self.lock = threading.Lock()
         self.load_lock = threading.Lock()
+        self.n_ctx = 8192
+
+    @property
+    def pronto(self):
+        return self.llm is not None or self.model is not None
 
     def load(self):
         with self.load_lock:
-            if self.model is None:
-                import torch
-                from transformers import AutoModelForCausalLM, AutoTokenizer
-                torch.set_num_threads(os.cpu_count() or 4)
-                self.tok = AutoTokenizer.from_pretrained(self.path)
-                # bfloat16: metade da memória (cabe junto com o modelo de imagens em 15 GB)
-                dtype = torch.bfloat16 if os.environ.get("XENAI_FP32") != "1" else torch.float32
-                self.model = AutoModelForCausalLM.from_pretrained(self.path, dtype=dtype).eval()
-                print(f"Xenai carregada de {self.path}")
+            if self.pronto:
+                return
+            if self.gguf and Path(self.gguf).exists() and os.environ.get("XENAI_TORCH") != "1":
+                from llama_cpp import Llama
+                self.llm = Llama(self.gguf, n_ctx=self.n_ctx, n_threads=os.cpu_count() or 4, n_batch=512,
+                                 verbose=False)
+                print(f"Xenai carregada (llama.cpp) de {self.gguf}")
+                return
+            import torch
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+            torch.set_num_threads(os.cpu_count() or 4)
+            self.tok = AutoTokenizer.from_pretrained(self.path)
+            dtype = torch.bfloat16 if os.environ.get("XENAI_FP32") != "1" else torch.float32
+            self.model = AutoModelForCausalLM.from_pretrained(self.path, dtype=dtype).eval()
+            print(f"Xenai carregada (transformers) de {self.path}")
 
-    def _inputs(self, msgs, max_ctx=3072):
-        inputs = self.tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt",
-                                              return_dict=True)
-        if inputs["input_ids"].shape[1] > max_ctx:
-            inputs = {k: v[:, -max_ctx:] for k, v in inputs.items()}
-        return inputs
+    def _cortar(self, msgs, max_new_tokens):
+        """Mantém o system e as mensagens mais recentes que couberem no contexto."""
+        limite = self.n_ctx - max_new_tokens - 64
+        contar = lambda m: len(self.llm.tokenize(m["content"].encode("utf-8", "ignore"), add_bos=False)) + 6  # noqa: E731
+        system, resto = msgs[0], msgs[1:]
+        orcamento = limite - contar(system)
+        if orcamento < 256:   # system gigante (pesquisa/memória): corta o próprio system
+            system = {"role": "system", "content": system["content"][: max(800, limite * 2)]}
+            orcamento = limite - contar(system)
+        escolhidas = []
+        for m in reversed(resto):
+            t = contar(m)
+            if t > orcamento:
+                if not escolhidas:   # a última mensagem sempre entra (cortada do começo)
+                    escolhidas.append({"role": m["role"], "content": m["content"][-orcamento * 2:]})
+                break
+            escolhidas.append(m)
+            orcamento -= t
+        return [system] + escolhidas[::-1]
 
     def stream(self, msgs, max_new_tokens=512, temperature=0.7):
-        from transformers import TextIteratorStreamer
         self.load()
-        inputs = self._inputs(msgs)
+        if self.llm is not None:
+            with self.lock:
+                msgs = self._cortar(msgs, max_new_tokens)
+                for ch in self.llm.create_chat_completion(msgs, max_tokens=max_new_tokens, stream=True,
+                                                          temperature=temperature, top_p=0.9,
+                                                          repeat_penalty=1.1):
+                    piece = ch["choices"][0]["delta"].get("content")
+                    if piece:
+                        yield piece
+            return
+        from transformers import TextIteratorStreamer
+        inputs = self.tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt",
+                                              return_dict=True)
+        if inputs["input_ids"].shape[1] > 3072:
+            inputs = {k: v[:, -3072:] for k, v in inputs.items()}
         streamer = TextIteratorStreamer(self.tok, skip_prompt=True, skip_special_tokens=True)
         kw = dict(**inputs, streamer=streamer, max_new_tokens=max_new_tokens, do_sample=True,
                   temperature=temperature, top_p=0.9, repetition_penalty=1.1)
@@ -200,11 +261,12 @@ class Brain:
                 yield piece
             t.join()
 
-    def complete(self, msgs, max_new_tokens=60):
-        return "".join(self.stream(msgs, max_new_tokens=max_new_tokens, temperature=0.3)).strip()
+    def complete(self, msgs, max_new_tokens=60, temperature=0.3):
+        return "".join(self.stream(msgs, max_new_tokens=max_new_tokens, temperature=temperature)).strip()
 
 
-brain = Brain(MODEL_PATH)
+brain = Brain(MODEL_PATH, GGUF_PATH)
+trabalhador = memoria.Trabalhador(lambda: db(), brain)
 
 # ------------------------------------------------------------------ app
 
@@ -224,7 +286,7 @@ def current_user(token):
         return None
     with db() as con:
         row = con.execute(
-            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.voice FROM sessions s "
+            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.voice, u.memory FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
             (token, time.time())).fetchone()
     return dict(row) if row else None
@@ -240,6 +302,7 @@ def require_user(token):
 def public_user(u):
     return {
         "id": u["id"], "name": u["name"], "email": u["email"], "learn": bool(u["learn"]),
+        "memory": bool(u["memory"]),
         "voice": u["voice"] if u["voice"] in voz.VOZES else voz.VOZ_PADRAO,
         "voices": [{"id": k, "nome": v["nome"], "desc": v["desc"]} for k, v in voz.VOZES.items()],
         "credits": {
@@ -276,6 +339,7 @@ class ChatIn(BaseModel):
     mode: str = "chat"          # "chat" ou "code"
     search: str = "auto"        # "auto", "on", "off"
     image: bool = False         # força geração de imagem
+    video: bool = False         # força geração de vídeo
 
 
 class RenameIn(BaseModel):
@@ -286,6 +350,12 @@ class SettingsIn(BaseModel):
     name: str | None = None
     learn: bool | None = None
     voice: str | None = None
+    memory: bool | None = None
+
+
+class ForwardIn(BaseModel):
+    cid: int
+    indices: list[int] | None = None   # mensagens escolhidas (None = conversa inteira)
 
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -369,6 +439,8 @@ def update_me(data: SettingsIn, xenai_session: str | None = Cookie(None)):
             con.execute("UPDATE users SET name = ? WHERE id = ?", (name, u["id"]))
         if data.learn is not None:
             con.execute("UPDATE users SET learn = ? WHERE id = ?", (1 if data.learn else 0, u["id"]))
+        if data.memory is not None:
+            con.execute("UPDATE users SET memory = ? WHERE id = ?", (1 if data.memory else 0, u["id"]))
         if data.voice is not None:
             if data.voice not in voz.VOZES:
                 raise HTTPException(400, "Voz inválida.")
@@ -444,37 +516,65 @@ def delete_conversation(cid: int, xenai_session: str | None = Cookie(None)):
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...), xenai_session: str | None = Cookie(None)):
     u = require_user(xenai_session)
-    dados = await file.read()
-    if len(dados) > arquivos.MAX_BYTES:
-        raise HTTPException(400, "Arquivo muito grande (máximo 15 MB).")
     nome = Path(file.filename or "arquivo").name[:120]
+    kind = arquivos.tipo(nome)
+    limite = arquivos.MAX_VIDEO if kind == "video" else arquivos.MAX_BYTES
+    dados = await file.read()
+    if len(dados) > limite:
+        raise HTTPException(400, f"Arquivo muito grande (máximo {limite // (1024 * 1024)} MB).")
+    uid = uuid.uuid4().hex
+    arquivo_salvo = poster = None
     try:
-        kind, texto = arquivos.extrair_texto(nome, dados)
+        if kind == "video":
+            ext = Path(nome).suffix.lower()
+            arquivo_salvo = f"uploads/{uid}{ext if ext in ('.mp4', '.webm', '.m4v', '.mov') else '.mp4'}"
+            (MEDIA / arquivo_salvo).write_bytes(dados)
+            poster = f"uploads/{uid}p.jpg"
+            import asyncio
+            texto = await asyncio.to_thread(visao.analisar_video, MEDIA / arquivo_salvo, MEDIA / poster)
+            if not (MEDIA / poster).exists():
+                poster = None
+        else:
+            import asyncio
+            kind, texto = await asyncio.to_thread(arquivos.extrair_texto, nome, dados)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Não consegui ler o arquivo: {e}") from e
-    uid = uuid.uuid4().hex
-    arquivo_salvo = None
     if kind == "imagem":
         ext = Path(nome).suffix.lower() or ".png"
         arquivo_salvo = f"uploads/{uid}{ext}"
         (MEDIA / arquivo_salvo).write_bytes(dados)
     with db() as con:
-        con.execute("INSERT INTO uploads VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (uid, u["id"], nome, kind, texto, arquivo_salvo, time.time()))
-    return {"id": uid, "name": nome, "kind": kind,
-            "url": f"/media/{arquivo_salvo}" if arquivo_salvo else None, "chars": len(texto)}
+        con.execute("INSERT INTO uploads (id, user_id, name, kind, text, file, created_at, poster) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (uid, u["id"], nome, kind, texto, arquivo_salvo, time.time(), poster))
+    return upload_publico({"id": uid, "name": nome, "kind": kind, "file": arquivo_salvo, "poster": poster,
+                           "text": texto})
 
 
-MEDIA_RE = re.compile(r"^(uploads/|voz/)?[0-9a-f]{32}\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav)$")
+def upload_publico(up):
+    return {"id": up["id"], "name": up["name"], "kind": up["kind"],
+            "url": f"/media/{up['file']}" if up["file"] else None,
+            "poster": f"/media/{up['poster']}" if up.get("poster") else None, "chars": len(up["text"] or "")}
+
+
+MEDIA_RE = re.compile(r"^(uploads/|voz/|videos/)?[0-9a-f]{32}p?\.(png|jpe?g|webp|bmp|gif|tiff?|mp3|wav|mp4|webm|m4v|mov)$")
+ARQ_RE = re.compile(r"^arquivos/([0-9a-f]{32})/([\w.\-]{1,80})$")
 
 
 @app.get("/media/{nome:path}")
 def media(nome: str):
+    m = ARQ_RE.match(nome)
+    if m:   # arquivos criados pela Xenai: sempre como download (nunca abre como página no nosso domínio)
+        if not (ARQUIVOS / m.group(1) / m.group(2)).is_file():
+            raise HTTPException(404)
+        return FileResponse(ARQUIVOS / m.group(1) / m.group(2), media_type="application/octet-stream",
+                            filename=m.group(2), headers={"X-Content-Type-Options": "nosniff"})
     if not MEDIA_RE.match(nome) or not (MEDIA / nome).exists():
         raise HTTPException(404)
-    return FileResponse(MEDIA / nome, headers={"Cache-Control": "public, max-age=31536000"})
+    return FileResponse(MEDIA / nome, headers={"Cache-Control": "public, max-age=31536000",
+                                               "X-Content-Type-Options": "nosniff"})
 
 
 # ---------- sites (Xena Code)
@@ -500,6 +600,131 @@ def meus_sites(xenai_session: str | None = Cookie(None)):
         rows = con.execute("SELECT slug, title, updated_at FROM sites WHERE user_id = ? ORDER BY updated_at DESC",
                            (u["id"],)).fetchall()
     return [dict(r) for r in rows]
+
+
+@app.get("/api/sites/{slug}/zip")
+def baixar_site(slug: str, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        row = con.execute("SELECT title, html FROM sites WHERE slug = ? AND user_id = ?", (slug, u["id"])).fetchone()
+    if not row:
+        raise HTTPException(404)
+    html = row["html"]
+    css = "\n\n".join(m.strip() for m in re.findall(r"<style[^>]*>(.*?)</style>", html, re.S | re.I))
+    js = "\n\n".join(m.strip() for m in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I))
+    separado = re.sub(r"<style[^>]*>.*?</style>", "", html, flags=re.S | re.I)
+    separado = re.sub(r"<script(?![^>]*\bsrc=)[^>]*>.*?</script>", "", separado, flags=re.S | re.I)
+    if css:
+        link = '<link rel="stylesheet" href="style.css">'
+        separado = re.sub(r"</head>", link + "\n</head>", separado, count=1, flags=re.I) if re.search(
+            r"</head>", separado, re.I) else link + separado
+    if js:
+        tag = '<script src="script.js"></script>'
+        separado = re.sub(r"</body>", tag + "\n</body>", separado, count=1, flags=re.I) if re.search(
+            r"</body>", separado, re.I) else separado + tag
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("index.html", separado)
+        if css:
+            z.writestr("style.css", css)
+        if js:
+            z.writestr("script.js", js)
+        z.writestr("versao-arquivo-unico.html", html)
+    nome = re.sub(r"[^\w-]+", "-", row["title"].lower()).strip("-")[:40] or "site"
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{nome}.zip"'})
+
+
+# ---------- arquivos que a Xenai envia (blocos de código viram arquivos para baixar)
+
+EXT_LING = {"python": "py", "py": "py", "html": "html", "css": "css", "javascript": "js", "js": "js",
+            "typescript": "ts", "ts": "ts", "json": "json", "csv": "csv", "sql": "sql", "bash": "sh", "sh": "sh",
+            "shell": "sh", "java": "java", "c": "c", "cpp": "cpp", "c++": "cpp", "csharp": "cs", "cs": "cs",
+            "php": "php", "ruby": "rb", "go": "go", "rust": "rs", "kotlin": "kt", "swift": "swift",
+            "xml": "xml", "yaml": "yml", "yml": "yml", "markdown": "md", "md": "md", "txt": "txt", "text": "txt",
+            "jsx": "jsx", "tsx": "tsx", "lua": "lua", "r": "r", "dart": "dart", "svg": "svg"}
+NOME_PADRAO = {"py": "script.py", "html": "index.html", "css": "style.css", "js": "script.js", "java": "Main.java",
+               "c": "main.c", "cpp": "main.cpp", "json": "dados.json", "csv": "dados.csv", "sh": "script.sh",
+               "md": "documento.md", "txt": "arquivo.txt", "sql": "consulta.sql"}
+
+
+def extrair_arquivos(resposta):
+    """Transforma os blocos de código da resposta em arquivos para baixar."""
+    blocos = list(re.finditer(r"```([\w+#.\-]*)[ \t]*\n(.*?)```", resposta, re.S))
+    if not blocos:
+        return []
+    pasta_id = uuid.uuid4().hex
+    pasta = ARQUIVOS / pasta_id
+    saida, usados = [], set()
+    for m in blocos:
+        ling = m.group(1).lower()
+        codigo = m.group(2).rstrip() + "\n"
+        if len(codigo.strip()) < 20:
+            continue
+        ext = EXT_LING.get(ling) or ("html" if re.search(r"<!DOCTYPE|<html", codigo, re.I) else None)
+        antes = resposta[max(0, m.start() - 160):m.start()]
+        achado = re.findall(r"([\w\-]{1,40}\.(?:" + "|".join(sorted(set(EXT_LING.values()))) + r"))\b", antes)
+        nome = achado[-1] if achado else (NOME_PADRAO.get(ext) or (f"arquivo.{ext}" if ext else "arquivo.txt"))
+        base, pt, ex = nome.rpartition(".")
+        n = 2
+        while nome in usados:
+            nome = f"{base}-{n}.{ex}"
+            n += 1
+        usados.add(nome)
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / nome).write_text(codigo, encoding="utf-8")
+        saida.append({"nome": nome, "ling": ext or ling or "txt", "url": f"/media/arquivos/{pasta_id}/{nome}",
+                      "bytes": len(codigo.encode())})
+    return saida[:8]
+
+
+# ---------- encaminhar conversa / mensagens / imagens / vídeos
+
+@app.post("/api/forward")
+def encaminhar(data: ForwardIn, xenai_session: str | None = Cookie(None)):
+    """Cria anexos a partir de uma conversa (ou de mensagens dela) para continuar em outro chat."""
+    u = require_user(xenai_session)
+    itens = []
+    with db() as con:
+        conv = own_conversation(con, data.cid, u["id"])
+        rows = con.execute("SELECT role, content, extra FROM messages WHERE conversation_id = ? ORDER BY id",
+                           (data.cid,)).fetchall()
+        if data.indices is not None:
+            rows = [rows[i] for i in sorted(set(data.indices)) if 0 <= i < len(rows)]
+        if not rows:
+            raise HTTPException(400, "Nada para encaminhar.")
+        linhas = []
+        for r in rows:
+            extra = json.loads(r["extra"] or "{}")
+            quem = "Usuário" if r["role"] == "user" else "Xenai"
+            conteudo = re.sub(r"!\[[^\]]*\]\((/media/[^)]+)\)", r"[mídia: \1]", r["content"])
+            linhas.append(f"{quem}: {conteudo}")
+            for a in extra.get("attachments", []):   # anexos originais (fotos, vídeos, arquivos)
+                up = con.execute("SELECT * FROM uploads WHERE id = ? AND user_id = ?", (a["id"], u["id"])).fetchone()
+                if up and all(i["id"] != up["id"] for i in itens):
+                    itens.append(upload_publico(dict(up)))
+            # imagens e vídeos criados pela Xenai viram anexos também
+            for tipo_m, caminho in re.findall(r"!\[(imagem gerada|video|vídeo)[^\]]*\]\(/media/((?:videos/)?[0-9a-f]{32}\.(?:png|mp4))\)",
+                                               r["content"]):
+                if not (MEDIA / caminho).exists():
+                    continue
+                kind = "video" if caminho.endswith(".mp4") else "imagem"
+                desc = extra.get("image_prompt") or " ".join(extra.get("roteiro", [])) or ""
+                texto = (f"{'Vídeo' if kind == 'video' else 'Imagem'} criado pela Xenai. "
+                         + (f"Descrição: {desc}" if desc else ""))
+                nid = uuid.uuid4().hex
+                con.execute("INSERT INTO uploads (id, user_id, name, kind, text, file, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (nid, u["id"], f"{'video' if kind == 'video' else 'imagem'}-xenai.{caminho[-3:]}", kind,
+                             texto, caminho, time.time()))
+                itens.append(upload_publico({"id": nid, "name": f"{kind}-xenai.{caminho[-3:]}", "kind": kind,
+                                             "file": caminho, "text": texto}))
+        transcricao = "\n\n".join(linhas)[:arquivos.MAX_CHARS]
+        nome = ("Mensagem encaminhada" if data.indices is not None and len(rows) == 1
+                else f"Conversa: {conv['title']}")[:80]
+        tid = uuid.uuid4().hex
+        con.execute("INSERT INTO uploads (id, user_id, name, kind, text, file, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (tid, u["id"], nome, "conversa", transcricao, None, time.time()))
+    return [upload_publico({"id": tid, "name": nome, "kind": "conversa", "file": None, "text": transcricao})] + itens
 
 
 TEMA_BASE = """<style id="xena-tema">
@@ -580,13 +805,22 @@ def montar_historico(con, cid, limite=12):
                 continue
             texto = up["text"][:6000].strip()
             if up["kind"] == "imagem":
-                blocos.append(f'O usuário enviou a imagem "{up["name"]}". Texto encontrado na imagem:\n"""\n'
-                              f'{texto or "(nenhum texto legível na imagem)"}\n"""')
+                blocos.append(f'O usuário enviou a imagem "{up["name"]}". O que se sabe da imagem:\n"""\n'
+                              f'{texto or "(nada legível na imagem)"}\n"""')
+            elif up["kind"] == "video":
+                blocos.append(f'O usuário enviou o vídeo "{up["name"]}". Análise do vídeo:\n"""\n{texto}\n"""')
+            elif up["kind"] == "audio":
+                blocos.append(f'O usuário enviou o áudio "{up["name"]}".\n"""\n{texto}\n"""')
+            elif up["kind"] == "conversa":
+                blocos.append(f'O usuário encaminhou uma conversa anterior ("{up["name"]}") para você continuar '
+                              f'a partir dela:\n"""\n{texto}\n"""')
             else:
                 blocos.append(f'O usuário enviou o arquivo "{up["name"]}". Conteúdo do arquivo:\n"""\n'
                               f'{texto or "(arquivo sem texto)"}\n"""')
         if blocos:
-            content = "\n\n".join(blocos) + "\n\nPedido do usuário: " + (content or "Resuma o conteúdo.")
+            padrao = ("Continue essa conversa de onde ela parou, levando em conta tudo o que foi dito nela."
+                      if any("encaminhou" in b for b in blocos) else "Resuma o conteúdo.")
+            content = "\n\n".join(blocos) + "\n\nPedido do usuário: " + (content or padrao)
         hist.append({"role": r["role"], "content": content})
     return hist
 
@@ -600,8 +834,12 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
     if len(text) > 8000:
         raise HTTPException(400, "Mensagem muito longa (máx. 8000 caracteres).")
 
-    quer_imagem = data.image or bool(RE_IMAGEM.search(text))
-    if quer_imagem:
+    quer_video = data.video or (not data.image and data.mode != "code" and bool(RE_VIDEO.search(text)))
+    quer_imagem = not quer_video and (data.image or bool(RE_IMAGEM.search(text)))
+    if quer_video:
+        if u["imgs_used"] + CENAS_VIDEO > LIMITE_IMAGENS:
+            raise HTTPException(402, f"Um vídeo usa {CENAS_VIDEO} créditos de imagem e você não tem créditos suficientes.")
+    elif quer_imagem:
         if u["imgs_used"] >= LIMITE_IMAGENS:
             raise HTTPException(402, f"Você usou todos os seus {LIMITE_IMAGENS} créditos de imagem.")
     elif u["msgs_used"] >= LIMITE_MENSAGENS:
@@ -611,12 +849,13 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
         conv = own_conversation(con, cid, u["id"])
         modo = "code" if (data.mode == "code" or conv["mode"] == "code") else "chat"
         anexos = []
-        for aid in data.attachments[:5]:
-            up = con.execute("SELECT id, name, kind, file FROM uploads WHERE id = ? AND user_id = ?",
+        for aid in data.attachments[:8]:
+            up = con.execute("SELECT id, name, kind, file, poster FROM uploads WHERE id = ? AND user_id = ?",
                              (aid, u["id"])).fetchone()
             if up:
                 anexos.append({"id": up["id"], "name": up["name"], "kind": up["kind"],
-                               "url": f"/media/{up['file']}" if up["file"] else None})
+                               "url": f"/media/{up['file']}" if up["file"] else None,
+                               "poster": f"/media/{up['poster']}" if up["poster"] else None})
         con.execute("INSERT INTO messages (conversation_id, role, content, created_at, extra) "
                     "VALUES (?, 'user', ?, ?, ?)",
                     (cid, text, time.time(), json.dumps({"attachments": anexos}) if anexos else None))
@@ -624,17 +863,26 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
             base = text or (anexos[0]["name"] if anexos else "Conversa")
             con.execute("UPDATE conversations SET title = ? WHERE id = ?",
                         (base[:40] + ("…" if len(base) > 40 else ""), cid))
-        if quer_imagem:
+        if quer_video:
+            con.execute("UPDATE users SET imgs_used = imgs_used + ? WHERE id = ?", (CENAS_VIDEO, u["id"]))
+        elif quer_imagem:
             con.execute("UPDATE users SET imgs_used = imgs_used + 1 WHERE id = ?", (u["id"],))
         else:
             con.execute("UPDATE users SET msgs_used = msgs_used + 1 WHERE id = ?", (u["id"],))
         historico = montar_historico(con, cid)
+        usa_memoria = bool(u["memory"]) and modo == "chat"
+        pedido_memoria = memoria.pedido_lembrar(text) if usa_memoria else None
+        if pedido_memoria:
+            memoria.salvar_fato(con, u["id"], pedido_memoria)
+        contexto_memoria = memoria.contexto(con, u["id"], cid, text) if usa_memoria else ""
+        if usa_memoria and text:
+            memoria.indexar(con, u["id"], cid, "user", text)
         site_atual = None
         if modo == "code" and conv["site_slug"]:
             s = con.execute("SELECT html FROM sites WHERE slug = ?", (conv["site_slug"],)).fetchone()
             site_atual = s["html"] if s else None
 
-    if u["learn"] and text and not quer_imagem:
+    if u["learn"] and text and not quer_imagem and not quer_video:
         aprender(text)
 
     def salvar_resposta(conteudo, extra=None):
@@ -643,6 +891,44 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
                         "VALUES (?, 'assistant', ?, ?, ?)",
                         (cid, conteudo, time.time(), json.dumps(extra) if extra else None))
             con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (time.time(), cid))
+            if usa_memoria:
+                memoria.indexar(con, u["id"], cid, "assistant", re.sub(r"```.*?```", " ", conteudo, flags=re.S))
+        if usa_memoria:
+            trabalhador.depois_da_resposta(u["id"], cid, text)
+
+    # ---------------- geração de vídeo com áudio
+    def gen_video():
+        yield status("Escrevendo o roteiro do vídeo...")
+        falas, prompts = roteiro_video(text)
+        fila_status = []
+        resultado = {}
+
+        def trabalho():
+            try:
+                resultado["nome"] = video.gerar([{"prompt": p, "fala": f} for p, f in zip(prompts, falas)],
+                                                u["voice"], progresso=fila_status.append)
+            except Exception as e:  # noqa: BLE001
+                resultado["erro"] = e
+
+        t = threading.Thread(target=trabalho, daemon=True)
+        t.start()
+        vistos = 0
+        while t.is_alive():
+            t.join(1.0)
+            while vistos < len(fila_status):
+                yield status(fila_status[vistos])
+                vistos += 1
+        if "nome" in resultado:
+            resp = (f"Pronto! Fiz um vídeo de {len(falas)} cenas com narração e trilha sonora:\n\n"
+                    f"![video](/media/videos/{resultado['nome']})")
+            extra = {"roteiro": falas}
+        else:
+            with db() as con:
+                con.execute("UPDATE users SET imgs_used = MAX(0, imgs_used - ?) WHERE id = ?", (CENAS_VIDEO, u["id"]))
+            resp = f"Desculpe, não consegui criar o vídeo agora ({resultado.get('erro')})."
+            extra = None
+        yield resp
+        salvar_resposta(resp, extra)
 
     # ---------------- geração de imagem
     def gen_imagem():
@@ -679,6 +965,11 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
             if ctx:
                 system += ("\n\nResultados de uma pesquisa na internet feita agora (use-os para responder "
                            "e não invente nada além deles):\n" + ctx[:5000])
+        if contexto_memoria:
+            system += contexto_memoria
+        if pedido_memoria:
+            system += (f"\n\nO usuário pediu para você lembrar disto: \"{pedido_memoria}\". Já está salvo na sua memória "
+                       "e você vai lembrar nas próximas conversas. Confirme de forma breve e natural.")
         if modo == "chat":
             lembrancas = lembrar(text)
             if lembrancas:
@@ -722,13 +1013,78 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
                 yield aviso
         if fontes:
             extra["sources"] = [{"titulo": f["titulo"], "url": f["url"]} for f in fontes[:5]]
+        try:
+            arqs = extrair_arquivos(resposta)
+        except Exception:  # noqa: BLE001
+            arqs = []
+        if arqs:
+            extra["files"] = arqs
         salvar_resposta(resposta or "(sem resposta)", extra or None)
         if extra:
             yield "\u0003" + json.dumps(extra)
 
-    gen = gen_imagem() if quer_imagem else gen_texto()
+    gen = gen_video() if quer_video else gen_imagem() if quer_imagem else gen_texto()
     return StreamingResponse(gen, media_type="text/plain; charset=utf-8",
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
+
+def roteiro_video(pedido):
+    """A Xenai escreve a narração (português) e as descrições visuais (inglês) de cada cena."""
+    out = brain.complete([
+        {"role": "system", "content": f"Você é roteirista de vídeos curtos. Escreva a narração de um vídeo de "
+                                      f"{CENAS_VIDEO} cenas sobre o pedido do usuário. Responda EXATAMENTE com "
+                                      f"{CENAS_VIDEO} linhas numeradas (1. 2. 3. 4.), cada uma com UMA frase curta "
+                                      "(no máximo 16 palavras) em português narrando o que aparece na cena, "
+                                      "contando uma pequena história. Sem títulos e sem mais nada."},
+        {"role": "user", "content": pedido}], max_new_tokens=220, temperature=0.7)
+    falas = [re.sub(r"^\s*\d+\s*[.)\-:]\s*", "", l).strip(" *\"") for l in out.splitlines()
+             if re.match(r"^\s*\d+\s*[.)\-:]", l)]
+    falas = [remover_dados_pessoais(f) for f in falas if len(f) > 3][:CENAS_VIDEO]
+    if len(falas) < 2:
+        falas = [s.strip() for s in re.split(r"(?<=[.!?])\s+", out) if len(s.strip()) > 3][:CENAS_VIDEO] or [pedido]
+    estilo = brain.complete([
+        {"role": "system", "content": "Translate the main subject and visual style of the user's video request into "
+                                      "a short English phrase (max 12 words). Reply with ONLY the phrase."},
+        {"role": "user", "content": pedido}], max_new_tokens=30).strip().strip('"').splitlines()
+    estilo = estilo[0][:120] if estilo else ""
+    prompts = []
+    for f in falas:
+        p = brain.complete([
+            {"role": "system", "content": "Turn this Portuguese narration line into a short, concrete English description "
+                                          "of the image to show (max 22 words). Reply with ONLY the description."},
+            {"role": "user", "content": f}], max_new_tokens=50).strip().strip('"').splitlines()
+        prompts.append(((p[0][:220] if p else f) + (f", {estilo}" if estilo else "")))
+    return falas, prompts
+
+
+# ---------- memória (o que a Xenai lembra de você)
+
+@app.get("/api/memorias")
+def listar_memorias(xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        rows = con.execute("SELECT id, texto FROM memorias WHERE user_id = ? ORDER BY id DESC", (u["id"],)).fetchall()
+        n = con.execute("SELECT COUNT(*) FROM conversations WHERE user_id = ? AND resumo IS NOT NULL",
+                        (u["id"],)).fetchone()[0]
+    return {"fatos": [dict(r) for r in rows], "conversas_lembradas": n}
+
+
+@app.delete("/api/memorias/{mid}")
+def apagar_memoria(mid: int, xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        con.execute("DELETE FROM memorias WHERE id = ? AND user_id = ?", (mid, u["id"]))
+    return {"ok": True}
+
+
+@app.delete("/api/memorias")
+def apagar_todas_memorias(xenai_session: str | None = Cookie(None)):
+    u = require_user(xenai_session)
+    with db() as con:
+        con.execute("DELETE FROM memorias WHERE user_id = ?", (u["id"],))
+        con.execute("DELETE FROM mem_trechos WHERE user_id = ?", (u["id"],))
+        con.execute("UPDATE conversations SET resumo = NULL, resumo_n = NULL WHERE user_id = ?", (u["id"],))
+    return {"ok": True}
+
 
 # ---------- CallHere (chamada de voz)
 
@@ -776,6 +1132,9 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
                         "VALUES (?, 'user', ?, ?, ?)", (nonlocal_cid, texto, time.time(), json.dumps({"voz": True})))
             con.execute("UPDATE users SET msgs_used = msgs_used + 1 WHERE id = ?", (u["id"],))
             historico = montar_historico(con, nonlocal_cid, limite=10)
+            ctx_mem = memoria.contexto(con, u["id"], nonlocal_cid, texto) if u["memory"] else ""
+            if u["memory"]:
+                memoria.indexar(con, u["id"], nonlocal_cid, "user", texto)
         yield ev(type="conversa", cid=nonlocal_cid)
         if u["learn"]:
             aprender(texto)
@@ -793,7 +1152,7 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
         if lembrancas:
             system += ("\n\nInformações aprendidas com usuários (anônimas; use só se úteis):\n- "
                        + "\n- ".join(lembrancas))
-        system += SYSTEM_VOZ
+        system += ctx_mem + SYSTEM_VOZ
         yield ev(type="estado", estado="pensando")
 
         filtro = FiltroStream()
@@ -820,6 +1179,10 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
             con.execute("INSERT INTO messages (conversation_id, role, content, created_at, extra) "
                         "VALUES (?, 'assistant', ?, ?, ?)", (nonlocal_cid, resposta, time.time(), json.dumps({"voz": True})))
             con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (time.time(), nonlocal_cid))
+            if u["memory"]:
+                memoria.indexar(con, u["id"], nonlocal_cid, "assistant", resposta)
+        if u["memory"]:
+            trabalhador.depois_da_resposta(u["id"], nonlocal_cid, texto)
         yield ev(type="fim")
 
     return StreamingResponse(gen(), media_type="application/x-ndjson",
@@ -840,4 +1203,4 @@ def amostra_voz(vid: str, xenai_session: str | None = Cookie(None)):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "model_loaded": brain.model is not None}
+    return {"ok": True, "model_loaded": brain.pronto, "engine": "llama.cpp" if brain.llm else "torch"}

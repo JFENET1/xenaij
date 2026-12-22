@@ -1,6 +1,26 @@
 package com.xenai.app;
 
 import android.Manifest;
+import android.app.DownloadManager;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.URLUtil;
+import android.widget.Toast;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.content.ActivityNotFoundException;
@@ -35,6 +55,9 @@ public class MainActivity extends Activity {
     private ProgressBar carregando;
     private ValueCallback<Uri[]> callbackArquivo;
     private String host;
+    private Intent compartilhamento;      // arquivos recebidos de outros apps esperando a página carregar
+    private boolean paginaPronta = false;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,6 +85,25 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);  // a voz da Xenai toca sozinha no CallHere
         s.setUserAgentString(s.getUserAgentString() + " XenaiApp/1.0");
         CookieManager.getInstance().setAcceptCookie(true);
+        web.addJavascriptInterface(new Ponte(), "XenaiNativo");
+
+        // downloads (arquivos da Xenai, .zip dos sites, vídeos): usa o gerenciador de downloads do Android
+        web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            if (!url.startsWith("http")) return;
+            try {
+                String nome = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+                r.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url));
+                r.addRequestHeader("User-Agent", userAgent);
+                r.setTitle(nome);
+                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nome);
+                ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                Toast.makeText(this, "Baixando " + nome, Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Não consegui baixar o arquivo.", Toast.LENGTH_LONG).show();
+            }
+        });
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -79,6 +121,9 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 carregando.setVisibility(View.GONE);
                 CookieManager.getInstance().flush();
+                Uri u = Uri.parse(url);
+                paginaPronta = host != null && host.equals(u.getHost()) && !u.getPath().startsWith("/login");
+                if (paginaPronta && compartilhamento != null) ui.postDelayed(() -> entregarCompartilhamento(), 900);
             }
 
             @Override
@@ -127,6 +172,130 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(BuildConfig.XENAI_URL);
+        receberIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receberIntent(intent);
+    }
+
+    private void receberIntent(Intent i) {
+        if (i == null) return;
+        String a = i.getAction();
+        if (!Intent.ACTION_SEND.equals(a) && !Intent.ACTION_SEND_MULTIPLE.equals(a)) return;
+        compartilhamento = i;
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        if (paginaPronta) entregarCompartilhamento();
+    }
+
+    private String nomeDe(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int k = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (k >= 0) return c.getString(k);
+            }
+        } catch (Exception ignored) { }
+        String s = uri.getLastPathSegment();
+        return s != null ? s : "arquivo";
+    }
+
+    /** Lê os arquivos compartilhados e entrega para a página em pedaços (só para a página principal). */
+    private void entregarCompartilhamento() {
+        final Intent i = compartilhamento;
+        compartilhamento = null;
+        if (i == null) return;
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+            ArrayList<Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (l != null) uris.addAll(l);
+        } else {
+            Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        }
+        final String texto = i.getStringExtra(Intent.EXTRA_TEXT);
+        new Thread(() -> {
+            try {
+                JSONArray itens = new JSONArray();
+                for (int k = 0; k < uris.size() && k < 8; k++) {
+                    JSONObject o = new JSONObject();
+                    o.put("i", k);
+                    o.put("nome", nomeDe(uris.get(k)));
+                    String tipo = getContentResolver().getType(uris.get(k));
+                    o.put("tipo", tipo != null ? tipo : "application/octet-stream");
+                    itens.put(o);
+                }
+                JSONObject ini = new JSONObject();
+                ini.put("itens", itens);
+                ini.put("texto", texto != null ? texto : "");
+                js("window.xenaiShareInicio && xenaiShareInicio(" + ini + ")");
+                byte[] buf = new byte[384 * 1024];
+                for (int k = 0; k < itens.length(); k++) {
+                    try (InputStream in = getContentResolver().openInputStream(uris.get(k))) {
+                        long total = 0;
+                        int n;
+                        while (in != null && (n = lerTudo(in, buf)) > 0) {
+                            total += n;
+                            if (total > 80L * 1024 * 1024) break;
+                            String b64 = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP);
+                            js("xenaiSharePedaco(" + k + ",'" + b64 + "')");
+                        }
+                    }
+                }
+                js("xenaiShareFim()");
+            } catch (Exception e) {
+                ui.post(() -> Toast.makeText(this, "Não consegui abrir o arquivo compartilhado.", Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    private static int lerTudo(InputStream in, byte[] buf) throws java.io.IOException {
+        int total = 0, n;
+        while (total < buf.length && (n = in.read(buf, total, buf.length - total)) > 0) total += n;
+        return total;
+    }
+
+    private void js(final String codigo) {
+        final Object trava = new Object();
+        final boolean[] feito = {false};
+        ui.post(() -> web.evaluateJavascript(codigo, v -> {
+            synchronized (trava) { feito[0] = true; trava.notify(); }
+        }));
+        synchronized (trava) {
+            long fim = System.currentTimeMillis() + 15000;
+            while (!feito[0] && System.currentTimeMillis() < fim) {
+                try { trava.wait(500); } catch (InterruptedException e) { return; }
+            }
+        }
+    }
+
+    /** Ponte usada pela página: salvar arquivos criados pela Xenai (código) na pasta Downloads. */
+    private class Ponte {
+        @JavascriptInterface
+        public boolean salvarArquivo(String nome, String base64) {
+            try {
+                nome = new File(nome).getName().replaceAll("[^\\w.\\-]", "_");
+                if (nome.isEmpty() || nome.length() > 80) nome = "arquivo.txt";
+                byte[] dados = Base64.decode(base64, Base64.DEFAULT);
+                if (dados.length > 20 * 1024 * 1024) return false;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Downloads.DISPLAY_NAME, nome);
+                    v.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                    Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(dados); }
+                } else {
+                    File pasta = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    try (OutputStream o = new FileOutputStream(new File(pasta, nome))) { o.write(dados); }
+                }
+                final String n = nome;
+                ui.post(() -> Toast.makeText(MainActivity.this, n + " salvo em Downloads", Toast.LENGTH_SHORT).show());
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
     }
 
     @Override

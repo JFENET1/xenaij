@@ -465,3 +465,68 @@ html.lite .call-top, html.lite .call-ctl, html.lite .call-lines p { background: 
 .seg { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(255,255,255,.06); }
 .seg button { flex: 1; padding: 9px 6px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 600; cursor: pointer; font-size: 13.5px; }
 .seg button.active { background: rgba(255,255,255,.14); color: #fff; }
+
+/* =====================================================================
+   CallHere na barra do chat, vídeo, arquivos, código, encaminhar
+   ===================================================================== */
+.composer-row .callhere-btn { margin: 0 2px 0 0; height: 38px; padding: 0 14px 0 12px; flex: none; animation: none;
+  box-shadow: 0 4px 16px rgba(250,204,21,.25); }
+.composer-row .callhere-btn:hover { transform: none; box-shadow: 0 0 22px rgba(250,204,21,.55); }
+@media (max-width: 768px) { .composer-row .callhere-btn { width: 38px; padding: 0; justify-content: center; border-radius: 50%; } }
+
+.content video.gen-video, .attach-row video { width: 420px; max-width: 100%; border-radius: 14px; display: block; margin: 6px 0;
+  border: 1px solid var(--glass-border, #333); background: #000; }
+.attach-row video { width: 260px; }
+.attach-row audio, .content audio { width: 280px; max-width: 100%; }
+.files { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 4px; }
+.file-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; text-decoration: none;
+  color: var(--text); border: 1px solid var(--glass-border, #333); background: rgba(255,255,255,.05); max-width: 420px; }
+.file-card:hover { border-color: var(--accent); }
+.file-card .fi { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: none;
+  background: var(--accent-soft, rgba(250,204,21,.15)); color: var(--accent); font: 700 11px/1 ui-monospace, monospace; text-transform: uppercase; }
+.file-card .meta { flex: 1; min-width: 0; }
+.file-card .meta b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-card .meta small { color: var(--muted); font-size: 12px; }
+.file-card .dl { color: var(--accent); display: grid; place-items: center; }
+.site-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+.codebox { margin: 0 0 12px; border-radius: 12px; overflow: hidden; border: 1px solid var(--glass-border, #262626); background: rgba(0,0,0,.45); }
+.codebox .code-head { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 14px; font-size: 12px; color: var(--muted);
+  border-bottom: 1px solid var(--glass-border, #262626); background: rgba(255,255,255,.03); }
+.codebox .code-head > span { flex: 1; font-family: ui-monospace, monospace; text-transform: lowercase; }
+.codebox .code-head button { background: transparent; border: 0; color: var(--muted); display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 8px; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
+.codebox .code-head button:hover { background: rgba(255,255,255,.08); color: var(--text); }
+.codebox .code-head button.run { color: var(--accent); }
+.content .codebox pre { margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+
+.msg-acts { display: flex; gap: 2px; margin-top: 6px; opacity: .0; transition: opacity .15s; }
+.msg:hover .msg-acts, .msg:focus-within .msg-acts { opacity: 1; }
+@media (hover: none) { .msg-acts { opacity: .75; } }
+.msg-acts button { background: transparent; border: 0; color: var(--muted); width: 30px; height: 30px; border-radius: 8px;
+  display: grid; place-items: center; cursor: pointer; }
+.msg-acts button:hover { background: rgba(255,255,255,.08); color: var(--text); }
+
+.modal.sm { max-width: 420px; }
+.modal.wide { max-width: 980px; height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
+.pv-acts { display: flex; align-items: center; gap: 6px; }
+.btn.ghost { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; color: var(--text); }
+.pv-body { flex: 1; background: #fff; min-height: 0; }
+.pv-body iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+@media (max-width: 768px) { .modal.wide { height: 92vh; } .pv-acts .btn span { display: none; } }
+.fwd-list { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow-y: auto; }
+.fwd-list button { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 12px; border: 0;
+  background: transparent; color: var(--text); text-align: left; font-size: 14.5px; cursor: pointer; }
+.fwd-list button:hover { background: rgba(255,255,255,.07); }
+.fwd-list button.new { color: var(--accent); font-weight: 600; }
+.fwd-list button span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.mem-list:empty { display: none; }
+.mem-item { display: flex; align-items: center; gap: 8px; font-size: 13.5px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.mem-item span { flex: 1; }
+.mem-item button { background: none; border: 0; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.mem-item button:hover { color: var(--danger); }
+.mem-foot { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.mem-foot button { background: none; border: 0; color: var(--danger); font-size: 12.5px; cursor: pointer; padding: 4px; }
+.chip .k { color: var(--accent); display: grid; place-items: center; }
+html.lite .file-card, html.lite .codebox { background: rgba(255,255,255,.05); }

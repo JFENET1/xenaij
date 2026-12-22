@@ -12,7 +12,8 @@ PORT="${XENAI_PORT:-8000}"
 
 echo "==> Instalando pacotes do sistema"
 sudo apt-get update -y
-sudo apt-get install -y git python3 python3-venv python3-pip curl ffmpeg tesseract-ocr tesseract-ocr-por
+sudo apt-get install -y git python3 python3-venv python3-pip python3-dev build-essential cmake curl ffmpeg \
+  tesseract-ocr tesseract-ocr-por fonts-dejavu-core
 
 echo "==> Baixando o projeto em $DIR"
 if [ -d "$DIR/.git" ]; then
@@ -35,6 +36,27 @@ pip install -r web/requirements.txt
 
 echo "==> Montando o modelo da Xenai (baixa ~1 GB do Hugging Face)"
 (cd qwen && python montar_modelo.py --lora xenai-chat-lora --saida xenai-chat)
+
+echo "==> Convertendo a Xenai para o llama.cpp (8 bits: respostas muito mais rápidas na CPU)"
+if [ ! -f qwen/gguf/xenai-q8_0.gguf ]; then
+  rm -rf /tmp/llamacpp-src && git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llamacpp-src
+  pip install /tmp/llamacpp-src/gguf-py sentencepiece
+  mkdir -p qwen/gguf
+  python /tmp/llamacpp-src/convert_hf_to_gguf.py qwen/xenai-chat --outtype q8_0 --outfile qwen/gguf/xenai-q8_0.gguf
+fi
+
+echo "==> Baixando o modelo de visão (fotos e vídeos encaminhados, ~1 GB)"
+HF_HUB_DISABLE_XET=1 python - <<'PY'
+import os
+from huggingface_hub import hf_hub_download, snapshot_download
+d = "visao/blip-base"
+if not os.path.exists(f"{d}/model.safetensors"):
+    snapshot_download("Salesforce/blip-image-captioning-base", local_dir=d, allow_patterns=["*.json", "*.txt"])
+    p = hf_hub_download("Salesforce/blip-image-captioning-base", "pytorch_model.bin", local_dir=d)
+    from transformers import BlipForConditionalGeneration
+    BlipForConditionalGeneration.from_pretrained(d).save_pretrained(d, safe_serialization=True)
+    os.remove(p)
+PY
 
 echo "==> Baixando o modelo de imagens SD-Turbo (~2,5 GB)"
 python - <<'PY'
@@ -63,6 +85,8 @@ WorkingDirectory=$DIR/web
 Environment=XENAI_MODEL=$DIR/qwen/xenai-chat
 Environment=XENAI_DB=$DIR/web/xenai.db
 Environment=XENAI_IMG_MODEL=$DIR/imagem/sd-turbo
+Environment=XENAI_GGUF=$DIR/qwen/gguf/xenai-q8_0.gguf
+Environment=XENAI_VISAO=$DIR/visao/blip-base
 ExecStart=$DIR/venv/bin/uvicorn app:app --host 127.0.0.1 --port $PORT
 Restart=always
 
