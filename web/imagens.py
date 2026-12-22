@@ -21,6 +21,7 @@ def _carregar():
         from diffusers import AutoPipelineForText2Image
         _pipe = AutoPipelineForText2Image.from_pretrained(MODELO, torch_dtype=torch.float32, variant="fp16")
         _pipe.set_progress_bar_config(disable=True)
+        _pipe.enable_attention_slicing()   # economiza memória
     return _pipe
 
 

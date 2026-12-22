@@ -172,7 +172,9 @@ class Brain:
                 from transformers import AutoModelForCausalLM, AutoTokenizer
                 torch.set_num_threads(os.cpu_count() or 4)
                 self.tok = AutoTokenizer.from_pretrained(self.path)
-                self.model = AutoModelForCausalLM.from_pretrained(self.path, dtype=torch.float32).eval()
+                # bfloat16: metade da memória (cabe junto com o modelo de imagens em 15 GB)
+                dtype = torch.bfloat16 if os.environ.get("XENAI_FP32") != "1" else torch.float32
+                self.model = AutoModelForCausalLM.from_pretrained(self.path, dtype=dtype).eval()
                 print(f"Xenai carregada de {self.path}")
 
     def _inputs(self, msgs, max_ctx=3072):
