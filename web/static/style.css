@@ -411,3 +411,57 @@ body.thinking .msg.assistant:last-child .logo.sm { animation: glow 1.4s ease-in-
 .call-ctl.on { background: #fff; color: #111; }
 .call-ctl.end { background: #ea4335; border-color: #ea4335; box-shadow: 0 8px 30px rgba(234,67,53,.45); }
 @media (prefers-reduced-motion: reduce) { .orb i, .callhere-btn, .callhere-btn::after { animation: none !important; } }
+
+/* =====================================================================
+   MODO LEVE (celular / app / aparelho fraco): mesmo visual, sem custo
+   ===================================================================== */
+html.lite *, html.lite *::before, html.lite *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.lite .aurora i, html.lite .aurora::before, html.lite .aurora::after { display: none; }
+html.lite .aurora { background:
+  radial-gradient(60vmax 60vmax at 0% 0%, rgba(250,204,21,.22), transparent 60%),
+  radial-gradient(55vmax 55vmax at 100% 100%, rgba(66,133,244,.20), transparent 60%),
+  radial-gradient(40vmax 40vmax at 70% 55%, rgba(234,67,53,.08), transparent 60%),
+  radial-gradient(40vmax 40vmax at 10% 75%, rgba(52,168,83,.08), transparent 60%); }
+html.lite .sidebar { background: rgba(16,16,20,.96); }
+html.lite .composer { background: rgba(30,30,36,.94); }
+html.lite .modal, html.lite .auth-card { background: rgba(26,26,32,.97); }
+html.lite .overlay { background: rgba(0,0,0,.6); }
+html.lite .msg.user .bubble, html.lite .suggestions button, html.lite .card, html.lite .credits span,
+html.lite .sources a, html.lite .chip { background: rgba(255,255,255,.07); box-shadow: none; }
+html.lite .composer::after, html.lite .modal::after, html.lite .auth-card::after, html.lite .suggestions button::before { display: none; }
+html.lite .status, html.lite .status .shine, html.lite .call-state { animation: none; background-position: 40% 0; }
+html.lite .welcome .logo.lg { animation: none; filter: drop-shadow(0 0 18px rgba(250,204,21,.35)); }
+html.lite .callhere-btn { animation: none; }
+html.lite .callhere-btn::after { display: none; }
+html.lite .composer:focus-within::before { animation: none; }
+html.lite .msg { animation-duration: .2s; }
+html.lite body.thinking .aurora i { animation: none; }
+/* chamada no modo leve: só transform/opacity animam (sem blur nem sombra por quadro) */
+html.lite .call { background: rgba(8,8,12,.97); }
+html.lite .orb i { display: none; }
+html.lite .orb { box-shadow: 0 0 60px rgba(250,204,21,.45), inset 0 -18px 50px rgba(0,0,0,.35), inset 0 10px 30px rgba(255,255,255,.3); }
+html.lite .call[data-fase="ouvindo"] .orb { box-shadow: 0 0 60px rgba(66,133,244,.5), inset 0 -18px 50px rgba(0,0,0,.35), inset 0 10px 30px rgba(255,255,255,.3); }
+html.lite .call[data-fase="pensando"] .orb { background: conic-gradient(from 0deg, #4285f4, #ea4335, #fbbc04, #34a853, #4285f4);
+  animation: orbSpin 2.4s linear infinite; }
+html.lite .call-top, html.lite .call-ctl, html.lite .call-lines p { background: rgba(255,255,255,.08); }
+.orb { will-change: transform; }
+
+/* configurações: voz e efeitos */
+.row-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.muted-note { color: var(--muted); display: block; margin-bottom: 12px; }
+.voice-list { display: flex; flex-direction: column; gap: 8px; }
+.voice { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.03); transition: border-color .2s, background .2s; }
+.voice:hover { background: rgba(255,255,255,.06); }
+.voice.sel { border-color: rgba(250,204,21,.6); background: rgba(250,204,21,.08); }
+.voice .txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.voice .txt small { color: var(--muted); }
+.voice-play { width: 36px; height: 36px; border-radius: 50%; border: 0; flex: none; display: grid; place-items: center;
+  background: var(--accent); color: #1a1300; cursor: pointer; }
+.voice-play .i { width: 16px; height: 16px; fill: currentColor; }
+.voice-play .spinner { width: 16px; height: 16px; border-width: 2px; border-color: rgba(0,0,0,.2); border-top-color: #1a1300; }
+.voice-check { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); flex: none; }
+.voice.sel .voice-check { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 45%, transparent 50%); }
+.seg { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(255,255,255,.06); }
+.seg button { flex: 1; padding: 9px 6px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 600; cursor: pointer; font-size: 13.5px; }
+.seg button.active { background: rgba(255,255,255,.14); color: #fff; }

@@ -342,6 +342,8 @@ async function send() {
 // ---------- configurações ----------
 async function openSettings() {
   await refreshUser();
+  renderVozes();
+  renderFx();
   $("settings").classList.remove("hidden");
   const sites = await (await api("/api/sites")).json();
   $("site-list").innerHTML = sites.length
@@ -349,7 +351,7 @@ async function openSettings() {
     : `<small style="color:var(--muted)">Nenhum site ainda. Use o modo Xena Code para criar.</small>`;
 }
 $("open-settings").onclick = openSettings;
-$("close-settings").onclick = () => $("settings").classList.add("hidden");
+$("close-settings").onclick = () => { $("settings").classList.add("hidden"); if (amostraAudio) amostraAudio.pause(); };
 $("settings").onclick = (e) => { if (e.target.id === "settings") $("settings").classList.add("hidden"); };
 $("learn").onchange = async (e) => {
   applyUser(await (await api("/api/me", { method: "PATCH", body: JSON.stringify({ learn: e.target.checked }) })).json());
@@ -365,6 +367,57 @@ $("save-name").onclick = async () => {
     $("name-card").classList.add("hidden");
   } catch (e) { alert(e.message); }
 };
+// ---------- voz do CallHere
+let amostraAudio = null;
+function renderVozes() {
+  const box = $("voice-list");
+  if (!box || !me || !me.voices) return;
+  box.innerHTML = me.voices.map((v) => `
+    <div class="voice ${v.id === me.voice ? "sel" : ""}" data-v="${v.id}">
+      <button class="voice-play" data-play="${v.id}" title="Ouvir ${esc(v.nome)}">${icon("play")}</button>
+      <div class="txt"><b>${esc(v.nome)}</b><small>${esc(v.desc)}</small></div>
+      <span class="voice-check"></span>
+    </div>`).join("");
+}
+$("voice-list").onclick = async (e) => {
+  const play = e.target.closest("[data-play]");
+  if (play) {
+    const id = play.dataset.play;
+    const tocandoEsta = amostraAudio && amostraAudio._id === id && !amostraAudio.paused;
+    if (amostraAudio) { amostraAudio.pause(); amostraAudio = null; }
+    document.querySelectorAll(".voice-play").forEach((b) => (b.innerHTML = icon("play")));
+    if (tocandoEsta) return;
+    play.innerHTML = '<div class="spinner"></div>';
+    amostraAudio = new Audio(`/api/voz/amostra/${id}`);
+    amostraAudio._id = id;
+    amostraAudio.onplaying = () => (play.innerHTML = icon("stop"));
+    amostraAudio.onended = amostraAudio.onerror = () => (play.innerHTML = icon("play"));
+    amostraAudio.play().catch(() => (play.innerHTML = icon("play")));
+    return;
+  }
+  const item = e.target.closest("[data-v]");
+  if (item && item.dataset.v !== me.voice) {
+    applyUser(await (await api("/api/me", { method: "PATCH", body: JSON.stringify({ voice: item.dataset.v }) })).json());
+    renderVozes();
+  }
+};
+
+// ---------- efeitos visuais
+function renderFx() {
+  const pref = localStorage.getItem("xenai-fx") || "auto";
+  document.querySelectorAll("#fx-seg button").forEach((b) => b.classList.toggle("active", b.dataset.fx === pref));
+}
+$("fx-seg").onclick = (e) => {
+  const b = e.target.closest("[data-fx]");
+  if (!b) return;
+  const fx = b.dataset.fx;
+  if (fx === "auto") localStorage.removeItem("xenai-fx"); else localStorage.setItem("xenai-fx", fx);
+  const fraco = matchMedia("(pointer: coarse)").matches || innerWidth < 820 || / wv\)/.test(navigator.userAgent)
+    || (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency || 8) <= 4;
+  document.documentElement.classList.toggle("lite", fx === "leve" || (fx === "auto" && fraco));
+  renderFx();
+};
+
 $("logout").onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; };
 
 // ---------- interface ----------
@@ -408,14 +461,24 @@ document.addEventListener("paste", (e) => {
   loadConversations();
 })();
 
-// ---------- luz dinâmica ----------
-addEventListener("pointermove", (e) => {
-  document.documentElement.style.setProperty("--mx", e.clientX + "px");
-  document.documentElement.style.setProperty("--my", e.clientY + "px");
-  const card = e.target.closest && e.target.closest(".suggestions button");
-  if (card) {
-    const r = card.getBoundingClientRect();
-    card.style.setProperty("--lx", `${e.clientX - r.left}px`);
-    card.style.setProperty("--ly", `${e.clientY - r.top}px`);
-  }
-}, { passive: true });
+// ---------- luz dinâmica (só no modo completo, no máximo 1x por quadro) ----------
+(() => {
+  const au = document.querySelector(".aurora");
+  let pend = null;
+  addEventListener("pointermove", (e) => {
+    if (document.documentElement.classList.contains("lite") || e.pointerType === "touch") return;
+    const first = !pend;
+    pend = e;
+    if (first) requestAnimationFrame(() => {
+      au.style.setProperty("--mx", pend.clientX + "px");
+      au.style.setProperty("--my", pend.clientY + "px");
+      const card = pend.target.closest && pend.target.closest(".suggestions button");
+      if (card) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--lx", `${pend.clientX - r.left}px`);
+        card.style.setProperty("--ly", `${pend.clientY - r.top}px`);
+      }
+      pend = null;
+    });
+  }, { passive: true });
+})();

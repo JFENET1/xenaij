@@ -12,7 +12,7 @@
   let fase = "parado";           // ouvindo | enviando | pensando | falando | mudo | parado
   let muted = false, cid = null, turno = 0;
   let recorder = null, falando = false, inicioFala = 0, ultimaVoz = 0, ruido = 0.01;
-  let fila = [], tocando = null, respostaAcabou = true;
+  let fila = [], tocando = null, respostaAcabou = true, ultimoLvl = 0;
 
   const TEXTOS = { ouvindo: "Estou ouvindo...", enviando: "Enviando...", transcrevendo: "Entendendo...",
                    pesquisando: "Pesquisando na internet...", pensando: "Pensando...", falando: "Xenai falando",
@@ -60,7 +60,7 @@
     let lvl = 0;
     if (fase === "falando") lvl = Math.min(1, out * 5);
     else if (fase === "ouvindo") lvl = Math.min(1, mic * 7);
-    ui.box.style.setProperty("--lvl", lvl.toFixed(3));
+    if (Math.abs(lvl - ultimoLvl) > 0.02) { ui.orb.style.setProperty("--lvl", lvl.toFixed(2)); ultimoLvl = lvl; }
 
     if (fase !== "ouvindo" || muted) { descartarGravacao(); return; }
     // grava sempre enquanto escuta (assim o começo da frase não se perde)
@@ -143,7 +143,11 @@
           else if (ev.type === "fala") {
             if (!fraseAtual) fraseAtual = linha("");
             fraseAtual.textContent += (fraseAtual.textContent ? " " : "") + ev.texto;
-            fila.push(ev.audio);
+            const au = new Audio();          // já começa a baixar enquanto o trecho anterior toca
+            au.preload = "auto";
+            au.src = ev.audio;
+            au.load();
+            fila.push(au);
             if (!tocando) tocarProxima();
           }
         }
@@ -157,9 +161,8 @@
   }
 
   function tocarProxima() {
-    const url = fila.shift();
-    if (!url) { tocando = null; if (respostaAcabou) voltarAOuvir(); return; }
-    const a = new Audio(url);
+    const a = fila.shift();
+    if (!a) { tocando = null; if (respostaAcabou) voltarAOuvir(); return; }
     tocando = a;
     try {
       const src = ctx.createMediaElementSource(a);
@@ -173,6 +176,7 @@
   function interromper() {
     if (fase !== "falando" && fase !== "pensando" && fase !== "enviando") return;
     turno++;
+    fila.forEach((x) => { x.src = ""; });
     fila = [];
     if (tocando) { tocando.pause(); tocando = null; }
     respostaAcabou = true;

@@ -7,6 +7,15 @@
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#111111">
+<script>
+/* modo leve: liga sozinho em celular/app/aparelho fraco; pode ser trocado nas Configurações */
+(function () {
+  var pref = localStorage.getItem("xenai-fx");
+  var fraco = matchMedia("(pointer: coarse)").matches || innerWidth < 820 || / wv\)/.test(navigator.userAgent)
+    || (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency || 8) <= 4;
+  if (pref === "leve" || (pref !== "completo" && fraco)) document.documentElement.classList.add("lite");
+})();
+</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -81,10 +90,26 @@ $("form").onsubmit = async (e) => {
 };
 </script>
 <script id="xenai-light">
-addEventListener("pointermove", (e) => {
-  document.documentElement.style.setProperty("--mx", e.clientX + "px");
-  document.documentElement.style.setProperty("--my", e.clientY + "px");
-}, { passive: true });
+(() => {
+  const au = document.querySelector(".aurora");
+  let pend = null;
+  addEventListener("pointermove", (e) => {
+    if (document.documentElement.classList.contains("lite") || e.pointerType === "touch") return;
+    const first = !pend;
+    pend = e;
+    if (first) requestAnimationFrame(() => {
+      au.style.setProperty("--mx", pend.clientX + "px");
+      au.style.setProperty("--my", pend.clientY + "px");
+      const card = pend.target.closest && pend.target.closest(".suggestions button");
+      if (card) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--lx", `${pend.clientX - r.left}px`);
+        card.style.setProperty("--ly", `${pend.clientY - r.top}px`);
+      }
+      pend = null;
+    });
+  }, { passive: true });
+})();
 </script>
 </body>
 </html>

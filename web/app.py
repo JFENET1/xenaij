@@ -135,6 +135,7 @@ def init_db():
         _coluna(con, "users", "learn", "INTEGER NOT NULL DEFAULT 0")
         _coluna(con, "users", "msgs_used", "INTEGER NOT NULL DEFAULT 0")
         _coluna(con, "users", "imgs_used", "INTEGER NOT NULL DEFAULT 0")
+        _coluna(con, "users", "voice", "TEXT NOT NULL DEFAULT 'ava'")
         _coluna(con, "messages", "extra", "TEXT")
         _coluna(con, "conversations", "mode", "TEXT NOT NULL DEFAULT 'chat'")
         _coluna(con, "conversations", "site_slug", "TEXT")
@@ -223,7 +224,7 @@ def current_user(token):
         return None
     with db() as con:
         row = con.execute(
-            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used FROM sessions s "
+            "SELECT u.id, u.name, u.email, u.learn, u.msgs_used, u.imgs_used, u.voice FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
             (token, time.time())).fetchone()
     return dict(row) if row else None
@@ -239,6 +240,8 @@ def require_user(token):
 def public_user(u):
     return {
         "id": u["id"], "name": u["name"], "email": u["email"], "learn": bool(u["learn"]),
+        "voice": u["voice"] if u["voice"] in voz.VOZES else voz.VOZ_PADRAO,
+        "voices": [{"id": k, "nome": v["nome"], "desc": v["desc"]} for k, v in voz.VOZES.items()],
         "credits": {
             "msgs_left": max(0, LIMITE_MENSAGENS - u["msgs_used"]), "msgs_limit": LIMITE_MENSAGENS,
             "imgs_left": max(0, LIMITE_IMAGENS - u["imgs_used"]), "imgs_limit": LIMITE_IMAGENS,
@@ -282,6 +285,7 @@ class RenameIn(BaseModel):
 class SettingsIn(BaseModel):
     name: str | None = None
     learn: bool | None = None
+    voice: str | None = None
 
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -365,6 +369,10 @@ def update_me(data: SettingsIn, xenai_session: str | None = Cookie(None)):
             con.execute("UPDATE users SET name = ? WHERE id = ?", (name, u["id"]))
         if data.learn is not None:
             con.execute("UPDATE users SET learn = ? WHERE id = ?", (1 if data.learn else 0, u["id"]))
+        if data.voice is not None:
+            if data.voice not in voz.VOZES:
+                raise HTTPException(400, "Voz inválida.")
+            con.execute("UPDATE users SET voice = ? WHERE id = ?", (data.voice, u["id"]))
     return public_user(require_user(xenai_session))
 
 
@@ -725,8 +733,10 @@ def chat(cid: int, data: ChatIn, xenai_session: str | None = Cookie(None)):
 # ---------- CallHere (chamada de voz)
 
 SYSTEM_VOZ = ("\n\nVocê está numa CHAMADA DE VOZ (modo CallHere): sua resposta será lida em voz alta. "
-              "Responda como numa conversa falada: curta (de 1 a 3 frases), natural e calorosa, sem listas, "
-              "sem tópicos, sem markdown, sem emojis e sem links.")
+              "Fale como uma pessoa de verdade numa ligação com um amigo: curta (de 1 a 3 frases), natural, "
+              "calorosa e espontânea, usando o jeito brasileiro de falar (pode usar 'olha', 'então', 'tá', 'pra', "
+              "'né'). Nada de listas, tópicos, markdown, emojis, links ou símbolos. Escreva números por extenso "
+              "quando forem curtos.")
 
 
 @app.post("/api/call")
@@ -800,7 +810,7 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
 
         try:
             for frase in voz.frases(pedacos()):
-                nome = voz.falar(frase)
+                nome = voz.falar(frase, u["voice"])
                 if nome:
                     yield ev(type="fala", texto=frase, audio=f"/media/voz/{nome}")
         except Exception as e:  # noqa: BLE001
@@ -814,6 +824,18 @@ async def call(audio: UploadFile = File(...), cid: int | None = Form(None),
 
     return StreamingResponse(gen(), media_type="application/x-ndjson",
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
+
+
+
+@app.get("/api/voz/amostra/{vid}")
+def amostra_voz(vid: str, xenai_session: str | None = Cookie(None)):
+    require_user(xenai_session)
+    if vid not in voz.VOZES:
+        raise HTTPException(404)
+    arq = voz.amostra(vid)
+    if not arq:
+        raise HTTPException(503, "Não consegui gerar a amostra agora.")
+    return FileResponse(arq, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/api/health")
